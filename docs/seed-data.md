@@ -128,7 +128,7 @@ On **first run** (no `config-controller.json` exists) or if a previous first run
 
 1. The `seed-instances.sh` script scans `seed-data/hosts/` for directories
 2. Each host folder **must match** a hostname from docker-compose (e.g., `clusterio-host-1`)
-3. Instance folders under each host are created
+3. Instance folders under each host are created. An existing instance of that name that has a host is skipped. One that has never been on a host is not created again and continues with the next steps. One without a host that has been on one before is left as it is, with a `WARNING`: assign it by hand
 4. If an `instance.json` is present, its configuration is applied (server settings, plugins, etc.) — **while the instance is still unassigned**, so the push cannot reach a host that has the instance mid-start
 5. The instance is assigned to that host, which delivers the finished config in a single push
 6. Any `.zip` files are uploaded as saves to that instance
@@ -225,7 +225,8 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
 > pack contains the `subspace_storage` mod. Either set
 > `"subspace_storage.load_plugin": false` as above, or add `subspace_storage` and its
 > dependency `clusterio_lib` to the mod pack. `instance.json` applies only to instances
-> seeding creates; for an instance that already exists run
+> seeding creates or finishes (one that has never been on a host); for any other existing
+> instance run
 > `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json instance config set <instance> subspace_storage.load_plugin false`.
 
 > **`auto_pause` foot-gun**: a headless server with `auto_pause: true` (Factorio's default)
@@ -317,12 +318,26 @@ All other fields (server settings, plugin toggles, factorio version, etc.) are a
 
 - `ERROR: … got no answer within …s; stopped waiting. The controller may still have applied it.`:
   the controller did not answer an `instance create`, an `instance assign` (60 s) or a save
-  upload (300 s) in time. Seeding is retried on the next controller start, and it skips an
-  instance that already exists: check the instance named in the error (host assignment,
-  saves) first
+  upload (300 s) in time. Seeding is retried on the next controller start. The retry finishes
+  an instance that has never been on a host (config, assign, saves, start) and skips one
+  that has a host: for an instance that was assigned, check its saves first
 - `ERROR: could not list the controller's instances, so cannot tell whether '…' exists. Not
   creating it.`: the controller did not answer `instance list` (60 s). Nothing was created
   for that instance; the next controller start tries again
+- `ERROR: could not read the controller's instance list (exit …), so cannot tell whether '…'
+  exists. Not creating it.`: `instance list` answered, but not with the JSON list the seeder
+  reads. Nothing was created for that instance; the next controller start tries again
+- `ERROR: could not read whether instance '…' has been on a host. Leaving it as it is.`: the
+  instance exists, but its entry in `instance list` could not be read. Nothing was changed;
+  the next controller start tries again
+
+### Existing instance left without a host
+
+- `WARNING: instance '…' has no host but has been on one before — leaving it as it is. Assign
+  it to a host by hand.`: an instance with the seed folder's name exists, has no host, and was
+  on a host before (it was unassigned, for example by `host revoke`), so it may have saves
+  there. Seeding does not configure, assign, upload to or start it. Assign it with
+  `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json instance assign <instance> <host-id>`
 
 ### Instance created but not started
 

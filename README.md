@@ -547,8 +547,9 @@ Both images include these official plugins:
 >   `ctl controller config set controller.factorio_token <token>`.
 > - Stop an existing instance loading the plugin:
 >   `ctl instance config set <instance> subspace_storage.load_plugin false`. For instances
->   seeding creates, put `"subspace_storage.load_plugin": false` in `instance.json`; it does
->   not reach instances that already exist.
+>   seeding creates or finishes (one that has never been on a host), put
+>   `"subspace_storage.load_plugin": false` in `instance.json`; it does not reach any other
+>   existing instance.
 > - Controller-wide: `ctl controller config set subspace_storage.load_plugin false`, then
 >   restart the controller.
 > - Build with a `CLUSTERIO_PLUGINS` selection without it.

@@ -148,8 +148,10 @@ clusterio-docker/
    the id its clusterio-host-N.token was issued for, else the only host with that name, else id N
    (clusters set up before Clusterio 2.1); none, or the host list cannot be read → ERROR, skip the folder
 3. For each instance directory:
-   a. Idempotency check: skip if an instance with exactly that name exists (`instance list --output json`);
-      the list cannot be read → ERROR, the instance is not created
+   a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with a
+      host is skipped; one never on a host (no `assignedHost`, `factorioVersion` or `gamePort`;
+      `startedAtMs` absent or 0) skips step b and continues at c; any other is left alone with a WARNING;
+      an answer that cannot be read → ERROR, nothing is created or changed
    b. Create instance via clusterioctl
    c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned
    d. Assign to the resolved host id
@@ -172,7 +174,7 @@ clusterio-docker/
 | Admin user creation | ✅ | `grep` check in users.json |
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
-| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create` |
+| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; an existing instance is finished only if it has never been on a host |
 | Mod upload | ⚠️ Partial | Errors swallowed; controller may reject duplicates |
 | Mod pack membership | ✅ | `--add-mods` is idempotent; already-added mods are unchanged |
 | API seeding block | ✅ | `.seed-complete` marker file |

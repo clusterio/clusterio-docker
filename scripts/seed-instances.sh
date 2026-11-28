@@ -237,9 +237,9 @@ seed_instance() {
   local instance_name
   instance_name=$(basename "$instance_dir")
 
-  # Idempotency check: skip if instance with this name already exists. The controller
-  # accepts a second instance of the same name, so without an answer nothing is created:
-  # the failure withholds .seed-complete and the next start asks again.
+  # Idempotency check: skip an instance of this name that has or had a host, finish one that
+  # never had one. The controller accepts a second instance of the same name, so without an
+  # answer nothing is created: the failure withholds .seed-complete for the next start.
   local instances
   if ! instances=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance list --output json \
        --config "$CONTROL_CONFIG" 2>/dev/null); then
@@ -247,19 +247,49 @@ seed_instance() {
     SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
   fi
-  if node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" id <<<"$instances" >/dev/null 2>&1; then
-    echo "    Instance '$instance_name' already exists — skipping"
-    return 0
-  fi
-
-  echo "    Creating instance: $instance_name"
-
-  # Create the instance. Everything below depends on it existing, so bail out of
-  # this instance rather than running assign/upload/start against nothing.
-  ctl_seed "instance create '$instance_name'" instance create "$instance_name" || {
-    echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
+  # ctl-json.cjs exits 0 for an instance that exists, 1 for one that does not, and otherwise
+  # when it cannot read the answer: only 1 leads to a create.
+  local probe_rc=0
+  node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" id <<<"$instances" >/dev/null 2>&1 || probe_rc=$?
+  if [ "$probe_rc" -eq 0 ]; then
+    # Host status reports set factorioVersion and gamePort, a start sets startedAtMs, and an
+    # unassign clears none of them: any of them set means it was on a host and may hold saves.
+    local field value has_host="" was_on_host=""
+    for field in assignedHost factorioVersion gamePort startedAtMs; do
+      if ! value=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" "$field" <<<"$instances" 2>/dev/null); then
+        echo "    ERROR: could not read whether instance '$instance_name' has been on a host. Leaving it as it is." >&2
+        SEED_FAILURES=$((SEED_FAILURES + 1))
+        return 1
+      fi
+      case "$field:$value" in
+        *:|startedAtMs:0) ;;
+        assignedHost:*) has_host=true ;;
+        *) was_on_host=true ;;
+      esac
+    done
+    if [ -n "$has_host" ]; then
+      echo "    Instance '$instance_name' already exists — skipping"
+      return 0
+    fi
+    if [ -n "$was_on_host" ]; then
+      echo "    WARNING: instance '$instance_name' has no host but has been on one before — leaving it as it is. Assign it to a host by hand." >&2
+      return 0
+    fi
+    echo "    Instance '$instance_name' exists but has no host — resuming its seeding"
+  elif [ "$probe_rc" -ne 1 ]; then
+    echo "    ERROR: could not read the controller's instance list (exit $probe_rc), so cannot tell whether '$instance_name' exists. Not creating it." >&2
+    SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
-  }
+  else
+    echo "    Creating instance: $instance_name"
+
+    # Create the instance. Everything below depends on it existing, so bail out of
+    # this instance rather than running assign/upload/start against nothing.
+    ctl_seed "instance create '$instance_name'" instance create "$instance_name" || {
+      echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
+      return 1
+    }
+  fi
 
   # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
   # instance reaches its host with notify=true and can fault a host that is starting it.

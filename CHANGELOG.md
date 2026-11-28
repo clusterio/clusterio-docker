@@ -11,6 +11,15 @@ traces back to its notice.
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-11-28
+
+- **Seeding finishes an instance an earlier start created but could not assign.** Controller
+  image. While `.seed-complete` is missing, an existing instance named like a seed folder that
+  has never been on a host now gets its `instance.json`, its host, its saves and a start
+  (unless `instance.auto_start` is false); before, it was skipped and `.seed-complete` was
+  written. One without a host that has been on one before is left as it is, with a `WARNING`
+  naming it.
+
 ## 2026-11-26
 
 - **The warning for a mounted plugin whose `npm install` fails says what happened.** Both

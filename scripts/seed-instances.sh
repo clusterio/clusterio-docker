@@ -13,6 +13,8 @@
 # instance.json is the standard Clusterio InstanceConfig format. Fields that
 # are environment-specific (IDs, tokens, assigned host) are automatically
 # skipped. All other fields are applied via `clusterioctl instance config set`.
+# Exit status: 0 when every instance is seeded or skipped; 75 when every failure is an
+# instance not created because its host is not connected; 1 for any other failure.
 
 set -eo pipefail
 
@@ -29,16 +31,17 @@ SEED_DATA_DIR="${SEED_DATA_DIR:-/clusterio/seed-data}"
 TOKENS_DIR="${TOKENS_DIR:-/clusterio/tokens}"
 # How long an auto-started instance gets to reach "running". Overridable for the same test.
 START_WAIT_SECONDS="${START_WAIT_SECONDS:-120}"
-# How long seeding polls for HOST_COUNT hosts to connect before it carries on. A poll in
-# progress at that moment still finishes.
+# How long seeding polls for HOST_COUNT hosts to connect, HOST_POLL_SECONDS apart, before it
+# carries on. A poll in progress at that moment still finishes.
 HOST_WAIT_SECONDS="${HOST_WAIT_SECONDS:-75}"
+HOST_POLL_SECONDS="${HOST_POLL_SECONDS:-2}"
 # Time limits, in seconds, for clusterioctl calls. clusterioctl has no client-side timeout
 # and waits forever on a controller that does not answer, so every call that contacts the
 # controller runs under `timeout` (pinned by tests/ctl-timeout.test.cjs). Read from the
 # environment so the tests can shorten them; they are not documented settings.
 #   lookup    read-only queries, and the start attempt the start loop repeats
 #   action    changes the controller answers once it has applied them, and the one
-#             query whose answer decides whether an instance is created
+#             query whose answer decides whether an instance already exists
 #   transfer  save uploads and export-data
 CTL_LOOKUP_TIMEOUT="${CTL_LOOKUP_TIMEOUT:-25}"
 CTL_ACTION_TIMEOUT="${CTL_ACTION_TIMEOUT:-60}"
@@ -48,6 +51,8 @@ CTL_TRANSFER_TIMEOUT="${CTL_TRANSFER_TIMEOUT:-300}"
 # instance must not strand the others) but the script exits non-zero so the
 # caller can decline to write .seed-complete and retry on the next start.
 SEED_FAILURES=0
+# The failures that are an instance not created because its host is not connected.
+SEED_DEFERRALS=0
 
 # ---------------------------------------------------------------------------
 # Run a clusterioctl seeding command, surfacing its stderr when it fails.
@@ -129,7 +134,7 @@ wait_for_hosts() {
     if [ "$SECONDS" -ge "$deadline" ]; then
       break
     fi
-    sleep 2
+    sleep "$HOST_POLL_SECONDS"
   done
 
   echo "WARNING: Only $connected of $expected host(s) connected after waiting"
@@ -237,9 +242,9 @@ seed_instance() {
   local instance_name
   instance_name=$(basename "$instance_dir")
 
-  # Idempotency check: skip an instance of this name that has or had a host, finish one that
-  # never had one. The controller accepts a second instance of the same name, so without an
-  # answer nothing is created: the failure withholds .seed-complete for the next start.
+  # Idempotency check: skip if instance with this name already exists. The controller
+  # accepts a second instance of the same name, so without an answer nothing is created:
+  # the failure withholds .seed-complete and the next start asks again.
   local instances
   if ! instances=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance list --output json \
        --config "$CONTROL_CONFIG" 2>/dev/null); then
@@ -247,49 +252,48 @@ seed_instance() {
     SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
   fi
-  # ctl-json.cjs exits 0 for an instance that exists, 1 for one that does not, and otherwise
-  # when it cannot read the answer: only 1 leads to a create.
-  local probe_rc=0
+  # ctl-json.cjs exits 0 when it exists, 1 when it does not, otherwise the answer is unreadable.
+  local probe_rc=0 assigned_host=""
   node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" id <<<"$instances" >/dev/null 2>&1 || probe_rc=$?
   if [ "$probe_rc" -eq 0 ]; then
-    # Host status reports set factorioVersion and gamePort, a start sets startedAtMs, and an
-    # unassign clears none of them: any of them set means it was on a host and may hold saves.
-    local field value has_host="" was_on_host=""
-    for field in assignedHost factorioVersion gamePort startedAtMs; do
-      if ! value=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" "$field" <<<"$instances" 2>/dev/null); then
-        echo "    ERROR: could not read whether instance '$instance_name' has been on a host. Leaving it as it is." >&2
-        SEED_FAILURES=$((SEED_FAILURES + 1))
-        return 1
-      fi
-      case "$field:$value" in
-        *:|startedAtMs:0) ;;
-        assignedHost:*) has_host=true ;;
-        *) was_on_host=true ;;
-      esac
-    done
-    if [ -n "$has_host" ]; then
-      echo "    Instance '$instance_name' already exists — skipping"
-      return 0
-    fi
-    if [ -n "$was_on_host" ]; then
-      echo "    WARNING: instance '$instance_name' has no host but has been on one before — leaving it as it is. Assign it to a host by hand." >&2
-      return 0
-    fi
-    echo "    Instance '$instance_name' exists but has no host — resuming its seeding"
+    assigned_host=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" assignedHost <<<"$instances" 2>/dev/null) || probe_rc=2
+  fi
+  if [ "$probe_rc" -eq 0 ] && [ -n "$assigned_host" ]; then
+    echo "    Instance '$instance_name' already exists — skipping"
+    return 0
+  elif [ "$probe_rc" -eq 0 ]; then
+    echo "    ERROR: instance '$instance_name' exists but has no host. Seeding leaves it as it is: assign it to a host by hand, or delete it and restart the controller so seeding creates it again." >&2
+    SEED_FAILURES=$((SEED_FAILURES + 1))
+    return 1
   elif [ "$probe_rc" -ne 1 ]; then
     echo "    ERROR: could not read the controller's instance list (exit $probe_rc), so cannot tell whether '$instance_name' exists. Not creating it." >&2
     SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
-  else
-    echo "    Creating instance: $instance_name"
-
-    # Create the instance. Everything below depends on it existing, so bail out of
-    # this instance rather than running assign/upload/start against nothing.
-    ctl_seed "instance create '$instance_name'" instance create "$instance_name" || {
-      echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
-      return 1
-    }
   fi
+  # Only for a connected host: the controller refuses to assign to one that is not connected.
+  local hosts connected_rc=0
+  hosts=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error host list --output json \
+    --config "$CONTROL_CONFIG" 2>/dev/null) || connected_rc=2
+  [ "$connected_rc" -ne 0 ] || node "$SCRIPT_LIB_DIR/ctl-json.cjs" host-connected "$host_id" <<<"$hosts" >/dev/null 2>&1 || connected_rc=$?
+  if [ "$connected_rc" -eq 1 ]; then
+    echo "    WARNING: $host_label is not connected, so instance '$instance_name' is not created yet." >&2
+    SEED_DEFERRALS=$((SEED_DEFERRALS + 1))
+    SEED_FAILURES=$((SEED_FAILURES + 1))
+    return 1
+  elif [ "$connected_rc" -ne 0 ]; then
+    echo "    ERROR: could not read the controller's host list, so cannot tell whether $host_label is connected. Not creating '$instance_name'." >&2
+    SEED_FAILURES=$((SEED_FAILURES + 1))
+    return 1
+  fi
+
+  echo "    Creating instance: $instance_name"
+
+  # Create the instance. Everything below depends on it existing, so bail out of
+  # this instance rather than running assign/upload/start against nothing.
+  ctl_seed "instance create '$instance_name'" instance create "$instance_name" || {
+    echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
+    return 1
+  }
 
   # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
   # instance reaches its host with notify=true and can fault a host that is starting it.
@@ -474,7 +478,10 @@ for host_dir in "$SEED_DATA_DIR/hosts"/*/; do
   done
 done
 
-if [ "$SEED_FAILURES" -gt 0 ]; then
+if [ "$SEED_FAILURES" -gt 0 ] && [ "$SEED_DEFERRALS" -eq "$SEED_FAILURES" ]; then
+  echo "Instance seeding is not finished: $SEED_DEFERRALS instance(s) wait for a host that is not connected." >&2
+  exit 75
+elif [ "$SEED_FAILURES" -gt 0 ]; then
   echo "Instance seeding finished with $SEED_FAILURES failure(s) — see the ERROR lines above." >&2
   exit 1
 fi

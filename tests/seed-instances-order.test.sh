@@ -4,9 +4,10 @@
 # Asserts seed-instances.sh never pushes instance config after `instance assign`,
 # addresses each seed folder's host by the id its token names (falling back to the
 # host's name, then id N), gives up at once on a start the controller refuses for
-# missing plugin mods, finishes an instance an earlier run created but could not assign,
-# skips one that has a host, leaves alone one without a host that has been on one, and
-# creates nothing from an instance list it cannot read.
+# missing plugin mods, creates no instance for a host that is not connected (exit 75 when
+# that is the only failure) and seeds it on a later run, skips an existing instance that
+# has a host, reports one without a host as a failure, and creates nothing from an
+# instance or host list it cannot read.
 # `npx` and `gosu` are shimmed onto PATH and every clusterioctl call is recorded.
 #
 # requires: bash, node (seed-instances.sh parses instance.json and clusterioctl's JSON
@@ -94,6 +95,9 @@ SH
 # parsing rejects. Commands with no result print what clusterioctl prints for them.
 #   STUB_HOSTS       `host list` answer (JSON array)
 #   STUB_HOSTS_FAIL  when set, `host list` fails the way clusterioctl does in JSON mode
+#   STUB_OFFLINE     host ids (space separated) `host list` reports as not connected
+#   STUB_HOSTS_LATE  `fail` or `garbage`: a `host list` issued after the first `instance
+#                    list` fails, or exits 0 with output that is not JSON
 #   STUB_START_ERR   when set, `instance start` prints it on stderr and exits 1
 #   STUB_ASSIGN_ERR  when set, `instance assign` prints it on stderr and exits 1
 #   STUB_HANG        when set, a call whose arguments contain it never answers
@@ -133,11 +137,21 @@ case "$args" in
 esac
 case "$args" in
   *"host list"*)
-    if [ -n "${STUB_HOSTS_FAIL:-}" ]; then
+    late=""
+    grep -qF "instance list" "$CALL_LOG" && late="${STUB_HOSTS_LATE:-}"
+    if [ -n "${STUB_HOSTS_FAIL:-}" ] || [ "$late" = fail ]; then
       echo '{"error":"CommandError","message":"Session timed out"}'
       exit 1
     fi
-    printf '%s\n' "${STUB_HOSTS:-[]}"
+    if [ "$late" = garbage ]; then
+      echo "Loaded 6 plugins from plugin-list.json"
+      exit 0
+    fi
+    node -e '
+      const offline = process.argv[1].split(" ");
+      const hosts = JSON.parse(process.argv[2]);
+      console.log(JSON.stringify(hosts.map(h => offline.includes(String(h.id)) ? { ...h, connected: false } : h)));
+    ' "${STUB_OFFLINE:-}" "${STUB_HOSTS:-[]}"
     ;;
   *"host config list"*)
     printf '{"host.name":"clusterio-host-1","host.factorio_directory":"/opt/factorio"}\n'
@@ -380,11 +394,12 @@ fi
 # ---------------------------------------------------------------------------
 # Cases 4-7 — host addressing and start errors, one instance each
 # ---------------------------------------------------------------------------
-# fixture <dir> <instance>: clusterio-host-1/<instance> with a save and no
-# instance.json, so it auto-starts.
+# fixture <dir> <instance> [host folder]: clusterio-host-1/<instance> (or that folder) with
+# a save and no instance.json, so it auto-starts.
 fixture() {
-  mkdir -p "$1/seed-data/hosts/clusterio-host-1/$2" "$1/tokens"
-  : > "$1/seed-data/hosts/clusterio-host-1/$2/world.zip"
+  local host="${3:-clusterio-host-1}"
+  mkdir -p "$1/seed-data/hosts/$host/$2" "$1/tokens"
+  : > "$1/seed-data/hosts/$host/$2/world.zip"
 }
 dump_run() { sed 's/^/    /' "$1/run.out" >&2; echo "  calls:" >&2; sed 's/^/    /' "$1/calls.log" >&2; }
 
@@ -493,26 +508,23 @@ D="$WORK/case-hang"
 fixture "$D" HungInstance
 hang_started=$SECONDS
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_HANG="instance create" CTL_ACTION_TIMEOUT=2
-if [ "$run_rc" -ne 0 ] && [ $((SECONDS - hang_started)) -lt 60 ] \
+if [ "$run_rc" -eq 1 ] && [ $((SECONDS - hang_started)) -lt 60 ] \
    && grep -qF "ERROR: instance create 'HungInstance' got no answer within 2s; stopped waiting" "$D/run.out" \
    && ! grep -qF "instance assign" "$D/calls.log"; then
-  pass "a hung instance create ends at the limit, is reported, and nothing follows it"
+  pass "a hung instance create ends at the limit, is reported, and nothing follows it (exit 1)"
 else
   fail "a hung instance create was not stopped and reported (exit $run_rc, $((SECONDS - hang_started))s)"; dump_run "$D"
 fi
-# The stub's controller carried the create out. The retry the ERROR promises finishes that
-# instance (it never had a host) instead of creating a second one.
+# The stub's controller carried the create out, so the next run finds it without a host.
 hung_calls=$(wc -l < "$D/calls.log")
 run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
 tail -n +"$((hung_calls + 1))" "$D/calls.log" > "$D/retry.log"
-if [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance create HungInstance" "$D/calls.log")" -eq 1 ] \
-   && grep -qF "Instance 'HungInstance' exists but has no host — resuming its seeding" "$D/run.out" \
-   && grep -qF "instance assign HungInstance 1" "$D/retry.log" \
-   && grep -qF "instance save upload HungInstance" "$D/retry.log" \
-   && grep -qF "instance start HungInstance" "$D/retry.log"; then
-  pass "the next run finishes the instance the unanswered create made, without a second create"
+if [ "$run_rc" -eq 1 ] && [ "$(grep -c "instance create HungInstance" "$D/calls.log")" -eq 1 ] \
+   && grep -qF "ERROR: instance 'HungInstance' exists but has no host." "$D/run.out" \
+   && ! grep -qE "instance (config set|assign|save upload|start) " "$D/retry.log"; then
+  pass "the next run creates no second instance and reports the one without a host (exit 1)"
 else
-  fail "the retry after an unanswered create did not finish the instance (exit $run_rc)"; dump_run "$D"
+  fail "the run after an unanswered create did not report the instance without a host (exit $run_rc)"; dump_run "$D"
 fi
 
 echo "=== Case 11: a save upload the controller never answers uses the transfer limit ==="
@@ -545,7 +557,7 @@ echo "=== Case 13: without an answer to instance list, nothing is created ==="
 D="$WORK/case-nolist-instances"
 fixture "$D" MaybeExists
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_INSTANCES_FAIL=1
-if [ "$run_rc" -ne 0 ] \
+if [ "$run_rc" -eq 1 ] \
    && grep -qF "ERROR: could not list the controller's instances, so cannot tell whether 'MaybeExists' exists. Not creating it." "$D/run.out" \
    && ! grep -qF "instance create" "$D/calls.log"; then
   pass "a failed instance list is a seeding failure and creates nothing"
@@ -566,109 +578,139 @@ else
   fail "an unanswered instance list led to a create (exit $run_rc, $((SECONDS - hang_started))s)"; dump_run "$D"
 fi
 
-echo "=== Case 15: an instance whose assign was refused is finished by the next run ==="
-D="$WORK/case-resume"
-fixture "$D" LateHost
-printf '{\n\t"factorio.enable_whitelist": false\n}\n' > "$D/seed-data/hosts/clusterio-host-1/LateHost/instance.json"
+echo "=== Case 15: an assign the controller refuses is an ordinary failure ==="
+# The host can drop between the connection check and the assign.
+D="$WORK/case-refused"
+fixture "$D" Refused
 ASSIGN_ERR="[error] Error sending request: Target host is not connected to the controller"
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_ASSIGN_ERR="$ASSIGN_ERR"
-if [ "$run_rc" -ne 0 ] && grep -qF "        $ASSIGN_ERR" "$D/run.out" \
-   && ! grep -qE "instance (save upload|start) LateHost" "$D/calls.log"; then
-  pass "a refused assign is a seeding failure and nothing follows it"
+if [ "$run_rc" -eq 1 ] && grep -qF "        $ASSIGN_ERR" "$D/run.out" \
+   && ! grep -qE "instance (save upload|start) Refused" "$D/calls.log"; then
+  pass "a refused assign is a seeding failure (exit 1) and nothing follows it"
 else
   fail "a refused assign was not reported as a failure (exit $run_rc)"; dump_run "$D"
 fi
-refused_calls=$(wc -l < "$D/calls.log")
+
+echo "=== Case 16: no instance is created for a host that is not connected ==="
+D="$WORK/case-offline"
+fixture "$D" LateHost
+printf '{\n\t"factorio.enable_whitelist": false\n}\n' > "$D/seed-data/hosts/clusterio-host-1/LateHost/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_OFFLINE=1
+if [ "$run_rc" -eq 75 ] \
+   && grep -qF "WARNING: host clusterio-host-1 (id 1) is not connected, so instance 'LateHost' is not created yet." "$D/run.out" \
+   && ! grep -qE "instance (create|config set|assign|save upload|start) " "$D/calls.log"; then
+  pass "host not connected: no create, config, assign, save upload or start; exit 75"
+else
+  fail "an instance was seeded for a host that is not connected, or the exit is not 75 (exit $run_rc)"; dump_run "$D"
+fi
+offline_calls=$(wc -l < "$D/calls.log")
 run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
-tail -n +"$((refused_calls + 1))" "$D/calls.log" > "$D/resumed.log"
-r_config=$(last_line "$D/resumed.log" "instance config set LateHost")
-r_assign=$(first_line "$D/resumed.log" "instance assign LateHost")
-r_upload=$(first_line "$D/resumed.log" "instance save upload LateHost")
-r_start=$(first_line "$D/resumed.log" "instance start LateHost")
 if [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance create LateHost" "$D/calls.log")" -eq 1 ] \
-   && grep -qF "Instance 'LateHost' exists but has no host" "$D/run.out" \
-   && [ -n "$r_config" ] && [ -n "$r_assign" ] && [ -n "$r_upload" ] && [ -n "$r_start" ] \
-   && [ "$r_config" -lt "$r_assign" ] && [ "$r_assign" -lt "$r_upload" ] && [ "$r_upload" -lt "$r_start" ]; then
-  pass "the next run does not create it again: config, assign, save upload and start follow in that order"
+   && reasons=$(check_order "$D/calls.log" LateHost yes) \
+   && [ "$(first_line "$D/calls.log" "instance create LateHost")" -gt "$offline_calls" ]; then
+  pass "once the host is connected, the next run creates, configures, assigns, uploads and starts it in that order (exit 0)"
 else
-  fail "the instance left without a host was not finished by the next run (exit $run_rc)"; dump_run "$D"
+  fail "the run with the host connected did not seed the instance in order (exit $run_rc)"
+  printf '%s\n' "${reasons:-}" >&2; dump_run "$D"
 fi
-resumed_calls=$(wc -l < "$D/calls.log")
+seeded_calls=$(wc -l < "$D/calls.log")
 run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
-tail -n +"$((resumed_calls + 1))" "$D/calls.log" > "$D/skipped.log"
-if [ "$run_rc" -eq 0 ] && grep -qF "Instance 'LateHost' already exists" "$D/run.out" \
-   && [ "$(grep -c "instance assign LateHost" "$D/calls.log")" -eq 2 ] \
-   && [ "$(grep -c "instance save upload LateHost" "$D/calls.log")" -eq 1 ] \
-   && ! grep -qE "instance (config set|save upload|start) LateHost" "$D/skipped.log"; then
-  pass "once it has a host, a further run skips it: no config, save upload or start, one upload in all"
+tail -n +"$((seeded_calls + 1))" "$D/calls.log" > "$D/third.log"
+if [ "$run_rc" -eq 0 ] && grep -qF "Instance 'LateHost' already exists — skipping" "$D/run.out" \
+   && ! grep -qE "instance (create|config set|assign|save upload|start) " "$D/third.log"; then
+  pass "a third run skips it"
 else
-  fail "an instance with a host was not skipped (exit $run_rc)"; dump_run "$D"
+  fail "a third run did not skip the seeded instance (exit $run_rc)"; dump_run "$D"
 fi
 
-echo "=== Case 16: an instance without a host that has been on one is left as it is ==="
-# Unassigned after it was on a host (an admin unassigned it, or `host revoke` did): it may
-# hold saves there, and seeding it would upload the seed save as its newest and start that.
-# Rows as clusterioctl 2.1.2 listed them after an unassign; the last two set one field each.
-ROW_HEAD='{"name":"Played","id":254111008,"status":"unassigned",'
-ROW_TAIL='"updatedAtMs":1795899577234,"excludeFromStartAll":false,"isTemplate":false}'
-row=0
-while IFS='|' read -r -u 3 label fields; do
-  row=$((row + 1))
-  D="$WORK/case-was-on-host-$row"
-  fixture "$D" Played
-  printf '{\n\t"factorio.enable_whitelist": false\n}\n' > "$D/seed-data/hosts/clusterio-host-1/Played/instance.json"
-  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_EXTRA_INSTANCE="$ROW_HEAD$fields$ROW_TAIL" START_WAIT_SECONDS=8
-  if [ "$run_rc" -eq 0 ] && grep -qF "instance list" "$D/calls.log" \
-     && ! grep -qF "instance create" "$D/calls.log" \
-     && ! grep -qE "instance (config set|assign|save upload|start|export-data) Played" "$D/calls.log"; then
-    pass "$label: not created, configured, assigned, uploaded to or started; seeding succeeds"
-  else
-    fail "$label: the instance was touched, or seeding failed (exit $run_rc)"; dump_run "$D"
-  fi
-  if grep -qF "WARNING: instance 'Played' has no host but has been on one before — leaving it as it is." "$D/run.out"; then
-    pass "$label: a WARNING names the instance and says it was left as it is"
-  else
-    fail "$label: no WARNING for the instance that has been on a host"; dump_run "$D"
-  fi
-done 3<<'ROWS'
-ran, then unassigned|"gamePort":34100,"factorioVersion":"latest","startedAtMs":1795899559170,
-assigned and never started, then unassigned|"factorioVersion":"latest","startedAtMs":0,
-gamePort only|"gamePort":34100,"startedAtMs":0,
-startedAtMs only|"startedAtMs":1795899559170,
-ROWS
+TWO_HOSTS='[{"name":"clusterio-host-1","id":1,"connected":true},{"name":"clusterio-host-2","id":2,"connected":true}]'
 
-echo "=== Case 17: a never-assigned instance whose row has no startedAtMs is finished ==="
-D="$WORK/case-no-started-at"
-fixture "$D" Fresh
-printf '{\n\t"instance.auto_start": false,\n\t"factorio.enable_whitelist": false\n}\n' > "$D/seed-data/hosts/clusterio-host-1/Fresh/instance.json"
+echo "=== Case 17: two hosts, one connected ==="
+D="$WORK/case-one-offline"
+fixture "$D" OnFirst
+fixture "$D" OnSecond clusterio-host-2
+run_seed "$D" 0 STUB_HOSTS="$TWO_HOSTS" STUB_OFFLINE=2
+if [ "$run_rc" -eq 75 ] && reasons=$(check_order "$D/calls.log" OnFirst no) \
+   && grep -qE "instance assign OnFirst 1( |\$)" "$D/calls.log" \
+   && grep -qF "WARNING: host clusterio-host-2 (id 2) is not connected, so instance 'OnSecond' is not created yet." "$D/run.out" \
+   && ! grep -qE "instance (create|config set|assign|save upload|start) OnSecond" "$D/calls.log"; then
+  pass "the connected host's instance is seeded, the other is not created; exit 75"
+else
+  fail "two hosts, one connected: wrong calls or exit (exit $run_rc)"
+  printf '%s\n' "${reasons:-}" >&2; dump_run "$D"
+fi
+
+echo "=== Case 18: a host that is not connected and an unrelated failure ==="
+D="$WORK/case-offline-and-failure"
+fixture "$D" BadUpload
+fixture "$D" Waiting clusterio-host-2
+run_seed "$D" 0 STUB_HOSTS="$TWO_HOSTS" STUB_OFFLINE=2 STUB_HANG="instance save upload" CTL_TRANSFER_TIMEOUT=2
+if [ "$run_rc" -eq 1 ] \
+   && grep -qF "ERROR: save upload 'world.zip' -> 'BadUpload' got no answer within 2s" "$D/run.out" \
+   && grep -qF "instance 'Waiting' is not created yet." "$D/run.out" \
+   && ! grep -qF "instance create Waiting" "$D/calls.log"; then
+  pass "a failed save upload beside a host that is not connected exits 1, not 75"
+else
+  fail "a deferral plus another failure did not exit 1 (exit $run_rc)"; dump_run "$D"
+fi
+
+# Rows as clusterioctl 2.1.2 lists them.
+echo "=== Case 19: an existing instance without a host is a failure and is left as it is ==="
+D="$WORK/case-no-host"
+fixture "$D" Orphaned
+printf '{\n\t"factorio.enable_whitelist": false\n}\n' > "$D/seed-data/hosts/clusterio-host-1/Orphaned/instance.json"
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" \
-  STUB_EXTRA_INSTANCE='{"name":"Fresh","id":254111009,"status":"unassigned","updatedAtMs":0,"excludeFromStartAll":false,"isTemplate":false}'
-f_config=$(last_line "$D/calls.log" "instance config set Fresh")
-f_assign=$(first_line "$D/calls.log" "instance assign Fresh 1")
-f_upload=$(first_line "$D/calls.log" "instance save upload Fresh")
-if [ "$run_rc" -eq 0 ] && ! grep -qF "instance create" "$D/calls.log" \
-   && grep -qF "Instance 'Fresh' exists but has no host — resuming its seeding" "$D/run.out" \
-   && ! grep -qF "WARNING: instance 'Fresh'" "$D/run.out" \
-   && [ -n "$f_config" ] && [ -n "$f_assign" ] && [ -n "$f_upload" ] \
-   && [ "$f_config" -lt "$f_assign" ] && [ "$f_assign" -lt "$f_upload" ] \
-   && ! grep -qF "instance start Fresh" "$D/calls.log"; then
-  pass "a missing startedAtMs reads as never started: config, assign and save upload follow; auto_start=false honoured"
+  STUB_EXTRA_INSTANCE='{"name":"Orphaned","id":254111008,"status":"unassigned","startedAtMs":0,"updatedAtMs":0,"excludeFromStartAll":false,"isTemplate":false}'
+if [ "$run_rc" -eq 1 ] \
+   && grep -qF "ERROR: instance 'Orphaned' exists but has no host. Seeding leaves it as it is: assign it to a host by hand, or delete it and restart the controller so seeding creates it again." "$D/run.out" \
+   && grep -qF "instance list" "$D/calls.log" \
+   && ! grep -qE "instance (create|config set|assign|save upload|start|export-data) " "$D/calls.log"; then
+  pass "no host: ERROR naming both remedies, nothing created, configured, assigned, uploaded or started; exit 1"
 else
-  fail "a never-assigned instance without startedAtMs was not finished (exit $run_rc)"; dump_run "$D"
+  fail "an existing instance without a host was touched or not reported (exit $run_rc)"; dump_run "$D"
 fi
 
-echo "=== Case 18: an instance list answer that cannot be read creates nothing ==="
+echo "=== Case 20: an existing instance whose host is not connected is skipped ==="
+D="$WORK/case-host-offline"
+fixture "$D" Assigned
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_OFFLINE=1 \
+  STUB_EXTRA_INSTANCE='{"name":"Assigned","id":254111010,"assignedHost":1,"status":"unknown","factorioVersion":"latest","gamePort":34100,"startedAtMs":0}'
+if [ "$run_rc" -eq 0 ] && grep -qF "Instance 'Assigned' already exists — skipping" "$D/run.out" \
+   && ! grep -qF "is not connected" "$D/run.out" \
+   && ! grep -qE "instance (create|config set|assign|save upload|start) " "$D/calls.log"; then
+  pass "an instance with an offline host is skipped; exit 0"
+else
+  fail "an instance with an offline host was not skipped (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 21: an instance list answer that cannot be read creates nothing ==="
 D="$WORK/case-garbage-instances"
 fixture "$D" Unreadable
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_INSTANCES_GARBAGE=1
-if [ "$run_rc" -ne 0 ] \
+if [ "$run_rc" -eq 1 ] \
    && grep -qF "ERROR: could not read the controller's instance list (exit 2), so cannot tell whether 'Unreadable' exists. Not creating it." "$D/run.out" \
    && grep -qF "instance list" "$D/calls.log" \
    && ! grep -qE "instance (create|config set|assign|save upload|start)" "$D/calls.log"; then
-  pass "an unreadable instance list is a seeding failure: nothing is created, configured or assigned"
+  pass "an unreadable instance list is a seeding failure (exit 1): nothing is created, configured or assigned"
 else
   fail "an unreadable instance list was read as an answer (exit $run_rc)"; dump_run "$D"
 fi
+
+echo "=== Case 22: a host list that cannot be read at the connection check creates nothing ==="
+for late in garbage fail; do
+  D="$WORK/case-late-hosts-$late"
+  fixture "$D" Unchecked
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_HOSTS_LATE="$late"
+  if [ "$run_rc" -eq 1 ] \
+     && grep -qF "ERROR: could not read the controller's host list, so cannot tell whether host clusterio-host-1 (id 1) is connected. Not creating 'Unchecked'." "$D/run.out" \
+     && ! grep -qF "could not list the controller's hosts" "$D/run.out" \
+     && ! grep -qF "is not connected" "$D/run.out" \
+     && ! grep -qE "instance (create|config set|assign|save upload|start)" "$D/calls.log"; then
+    pass "$late host list at the check: ERROR, nothing created, exit 1 (not 75)"
+  else
+    fail "$late host list at the check was not an ordinary failure (exit $run_rc)"; dump_run "$D"
+  fi
+done
 
 echo
 if [ "$FAILURES" -gt 0 ]; then

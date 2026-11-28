@@ -239,6 +239,8 @@ docker run -d -p 34100-34199:34100-34199/udp \
 | `CONTROLLER_HTTP_PORT` | `8080` | Web UI / API port |
 | `CONTROLLER_PUBLIC_ADDRESS` | *(unset)* | Public URL for external access (sets `controller.public_url`; standalone usage) |
 | `HOST_COUNT` | `0` (standalone) / `2` (compose) | Number of hosts (`clusterio-host-1..N`) the controller issues a token for, checked on every start; seeding waits for that many hosts |
+| `HOST_WAIT_SECONDS` | `75` | Seconds first-run seeding waits for `HOST_COUNT` hosts to connect. A host still not connected then gets its instances from the background retry below |
+| `SEED_RETRY_WAIT_SECONDS` | `1800` | When the only seeding failures are instances whose host is not connected, seeding runs once more in the background, waits up to this many seconds for `HOST_COUNT` hosts and seeds them, then writes `.seed-complete` if nothing failed. `0` turns it off; a value that is not a whole number logs an `ERROR` and turns it off. The wait is for all `HOST_COUNT` hosts, so one host that never connects delays the other late hosts until it runs out. See [Seed Data](docs/seed-data.md#instance-seeding-hosts) |
 | `DEFAULT_MOD_PACK` | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Default mod pack for new instances (first run only). Created automatically if not found. |
 | `DEFAULT_FACTORIO_VERSION` | `2.1` | Factorio version used when creating a new mod pack (only applies when `DEFAULT_MOD_PACK` doesn't match an existing pack) |
 | `FACTORIO_USERNAME` | *(unset)* | Factorio account username (for mod portal & multiplayer) |
@@ -547,9 +549,8 @@ Both images include these official plugins:
 >   `ctl controller config set controller.factorio_token <token>`.
 > - Stop an existing instance loading the plugin:
 >   `ctl instance config set <instance> subspace_storage.load_plugin false`. For instances
->   seeding creates or finishes (one that has never been on a host), put
->   `"subspace_storage.load_plugin": false` in `instance.json`; it does not reach any other
->   existing instance.
+>   seeding creates, put `"subspace_storage.load_plugin": false` in `instance.json`; it does
+>   not reach instances that already exist.
 > - Controller-wide: `ctl controller config set subspace_storage.load_plugin false`, then
 >   restart the controller.
 > - Build with a `CLUSTERIO_PLUGINS` selection without it.

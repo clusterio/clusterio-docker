@@ -13,12 +13,11 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-11-28
 
-- **Seeding finishes an instance an earlier start created but could not assign.** Controller
-  image. While `.seed-complete` is missing, an existing instance named like a seed folder that
-  has never been on a host now gets its `instance.json`, its host, its saves and a start
-  (unless `instance.auto_start` is false); before, it was skipped and `.seed-complete` was
-  written. One without a host that has been on one before is left as it is, with a `WARNING`
-  naming it.
+- **Seeding creates no instance for a host that is not connected, and seeds it in the
+  background once the host connects.** Controller image: the retry waits up to
+  `SEED_RETRY_WAIT_SECONDS` (default 1800, `0` turns it off) without delaying readiness, and
+  an existing instance without a host is now a seeding `ERROR` (assign it by hand, or delete
+  it and restart the controller) instead of being skipped.
 
 ## 2026-11-26
 

@@ -28,7 +28,7 @@ if compgen -G "$DATA_DIR/*.lock" > /dev/null 2>&1; then
 fi
 
 # Honest readiness: the healthcheck requires this marker, written only when the
-# entrypoint reaches steady state (post-seeding) — clear any stale copy first.
+# entrypoint reaches steady state (after the first seeding pass) — clear any stale copy first.
 rm -f "$DATA_DIR/.seed-healthy"
 
 # Mirror Clusterio's on-disk cluster log to stdout (CLUSTERIO_LOG_TO_STDOUT).
@@ -309,14 +309,14 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     # failure into a dead cluster. Instead: stay up, be loud, and withhold the
     # marker so the next start retries. It skips an existing instance that has
     # a host; an existing one without a host is a failure until it has one.
-    echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR lines above." >&2
+    echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else
   # Not first run — upload any new mods added since last run (existing mods are skipped)
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
 fi
 
-# Honest readiness: everything above (config, bootstrap, seeding) completed —
+# Honest readiness: everything above (config, bootstrap, the first seeding pass) has ended —
 # only now does the healthcheck's marker requirement pass.
 touch "$DATA_DIR/.seed-healthy"
 echo "Entrypoint steady state reached — controller healthcheck can now pass"

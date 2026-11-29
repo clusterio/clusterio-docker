@@ -242,7 +242,7 @@ seed_instance() {
   local instance_name
   instance_name=$(basename "$instance_dir")
 
-  # Idempotency check: skip if instance with this name already exists. The controller
+  # Idempotency check: skip an instance with this name that already has a host. The controller
   # accepts a second instance of the same name, so without an answer nothing is created:
   # the failure withholds .seed-complete and the next start asks again.
   local instances

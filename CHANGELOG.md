@@ -14,7 +14,7 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 ## 2026-11-28
 
 - **Seeding creates no instance for a host that is not connected, and seeds it in the
-  background once the host connects.** Controller image: the retry waits up to
+  background once the hosts are connected.** Controller image: the retry waits up to
   `SEED_RETRY_WAIT_SECONDS` (default 1800, `0` turns it off) without delaying readiness, and
   an existing instance without a host is now a seeding `ERROR` (assign it by hand, or delete
   it and restart the controller) instead of being skipped.

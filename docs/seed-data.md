@@ -128,12 +128,22 @@ On **first run** (no `config-controller.json` exists) or if a previous first run
 
 1. The `seed-instances.sh` script scans `seed-data/hosts/` for directories
 2. Each host folder **must match** a hostname from docker-compose (e.g., `clusterio-host-1`)
-3. Instance folders under each host are created
+3. Instance folders under each host are created, each only when its host is connected. An existing instance of that name that has a host is skipped, even when that host is offline; one without a host is an `ERROR` and is left as it is (see [Troubleshooting](#existing-instance-without-a-host))
 4. If an `instance.json` is present, its configuration is applied (server settings, plugins, etc.) — **while the instance is still unassigned**, so the push cannot reach a host that has the instance mid-start
 5. The instance is assigned to that host, which delivers the finished config in a single push
 6. Any `.zip` files are uploaded as saves to that instance
 7. If `EXPORT_HOST` is set and matches the number N in the folder name `clusterio-host-N`, `export-data` runs once before starting the first instance on that host (requires game client)
 8. Instances are **started automatically** by default (override with `instance.auto_start: false` in `instance.json`)
+
+Seeding first waits up to `HOST_WAIT_SECONDS` (default 75) for `HOST_COUNT` hosts to connect.
+A host that is still not connected when its instances come up (one that downloads the game
+client first takes minutes) gets no instance yet. When those are the only failures, the
+controller becomes healthy and seeding runs once more in the background: it waits up to
+`SEED_RETRY_WAIT_SECONDS` (default 1800, `0` turns this off) for `HOST_COUNT` hosts, seeds
+the instances of the hosts that are connected then, and writes `.seed-complete` if nothing
+failed. The wait ends only when all `HOST_COUNT` hosts are connected, so one host that
+never connects delays the others until it runs out. When anything is still missing, the
+next controller start seeds again.
 
 ## Host Folder Naming
 
@@ -317,12 +327,39 @@ All other fields (server settings, plugin toggles, factorio version, etc.) are a
 
 - `ERROR: … got no answer within …s; stopped waiting. The controller may still have applied it.`:
   the controller did not answer an `instance create`, an `instance assign` (60 s) or a save
-  upload (300 s) in time. Seeding is retried on the next controller start, and it skips an
-  instance that already exists: check the instance named in the error (host assignment,
-  saves) first
+  upload (300 s) in time. Seeding is retried on the next controller start. It skips an
+  instance that exists and has a host, so check its saves first; an instance an unanswered
+  `instance create` made has no host and is reported as below
 - `ERROR: could not list the controller's instances, so cannot tell whether '…' exists. Not
   creating it.`: the controller did not answer `instance list` (60 s). Nothing was created
   for that instance; the next controller start tries again
+- `ERROR: could not read the controller's instance list (exit …), so cannot tell whether '…'
+  exists. Not creating it.`: `instance list` answered, but not with the JSON list seeding
+  reads. Nothing was created; the next controller start tries again
+- `ERROR: could not read the controller's host list, so cannot tell whether host … is
+  connected. Not creating '…'.`: `host list` failed or did not answer with JSON just before
+  the instance would have been created. Nothing was created; the next controller start
+  tries again
+
+### Host not connected yet
+
+- `WARNING: host … (id …) is not connected, so instance '…' is not created yet.`: the host
+  had not connected when seeding reached its instances. When all failures are of this kind,
+  the controller logs `Seeding continues in the background: waiting up to …s for the hosts
+  that are not connected yet.` and seeds those instances once the hosts are connected (see
+  [Instance Seeding](#instance-seeding-hosts)). If the wait runs out first, or
+  `SEED_RETRY_WAIT_SECONDS` is `0`, the next controller start seeds them
+
+### Existing instance without a host
+
+- `ERROR: instance '…' exists but has no host. Seeding leaves it as it is: assign it to a
+  host by hand, or delete it and restart the controller so seeding creates it again.`: an
+  instance with the seed folder's name exists and is not assigned. Seeding does not
+  configure, assign, upload to or start it, and `.seed-complete` is not written while it
+  stays that way. Assign it with
+  `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json instance assign <instance> <host-id>`
+  (it then gets no `instance.json` and no seed save), or delete it with `… instance delete
+  <instance>` and restart the controller
 
 ### Instance created but not started
 

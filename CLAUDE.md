@@ -107,7 +107,11 @@ clusterio-docker/
        a. Set default mod pack
        b. seed-mods.sh: upload .zip mods to controller
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
-       d. Write .seed-complete marker to data volume
+       d. Exit 0 → write .seed-complete marker to data volume
+          Exit 75 (every failure is a host not connected) and SEED_RETRY_WAIT_SECONDS > 0 (default 1800)
+          → seed-instances.sh again in the background (HOST_WAIT_SECONDS=that value, polls 10 s apart);
+          its exit 0 writes .seed-complete; SIGTERM stops it. Not a whole number → ERROR, no retry
+          Any other exit → WARNING, no marker; the next start retries
 10. Write .seed-healthy, wait on controller process (keep container alive)
 ```
 
@@ -143,19 +147,22 @@ clusterio-docker/
 ### Seeding Flow (`seed-instances.sh`)
 
 ```
-1. Wait for all expected hosts to connect (polls for up to 75 s)
+1. Wait for all expected hosts to connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
 2. Scan seed-data/hosts/<hostname>/ directories; resolve each folder to a host id:
    the id its clusterio-host-N.token was issued for, else the only host with that name, else id N
    (clusters set up before Clusterio 2.1); none, or the host list cannot be read → ERROR, skip the folder
 3. For each instance directory:
-   a. Idempotency check: skip if an instance with exactly that name exists (`instance list --output json`);
-      the list cannot be read → ERROR, the instance is not created
-   b. Create instance via clusterioctl
+   a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
+      an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
+      changed; the list cannot be read → ERROR, the instance is not created
+   b. Host check (`host list --output json`): host not connected → WARNING, not created, counted as a
+      deferral; the list cannot be read → ERROR, not created. Otherwise create instance via clusterioctl
    c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned
    d. Assign to the resolved host id
    e. Upload .zip save files
    f. Start instance (unless instance.auto_start=false); a mod pack lacking a plugin's required mods
       stops the retries and prints the controller's error
+4. Exit 0 without failures; 75 when every failure is a deferral; 1 otherwise
 ```
 
 ## Key Design Decisions
@@ -172,7 +179,7 @@ clusterio-docker/
 | Admin user creation | ✅ | `grep` check in users.json |
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
-| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create` |
+| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host |
 | Mod upload | ⚠️ Partial | Errors swallowed; controller may reject duplicates |
 | Mod pack membership | ✅ | `--add-mods` is idempotent; already-added mods are unchanged |
 | API seeding block | ✅ | `.seed-complete` marker file |
@@ -204,6 +211,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | `CONTROLLER_HTTP_PORT` | No | `8080` | Web UI / API port |
 | `CONTROLLER_PUBLIC_ADDRESS` | No | — | Public URL for external access (sets `controller.public_url`) |
 | `HOST_COUNT` | No | `0` (standalone) / `2` (compose) | Hosts `clusterio-host-1..N` the controller issues a token for (every start) and seeding waits for |
+| `HOST_WAIT_SECONDS` | No | `75` | Seconds seeding waits for `HOST_COUNT` hosts to connect before it seeds the connected ones |
+| `SEED_RETRY_WAIT_SECONDS` | No | `1800` | Seeding exited 75 (only hosts not connected) → a background pass waits up to this long for `HOST_COUNT` hosts, then seeds. `0` turns it off; not a whole number → ERROR, no retry. It waits for all `HOST_COUNT` hosts, so one that never connects delays the other late hosts to the full wait |
 | `EXPORT_HOST` | No | `1` (compose) | Number N of the host `clusterio-host-N` with game client for export-data (not the host id). Set to `0` or empty to skip. |
 | `DEFAULT_MOD_PACK` | No | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Mod pack name for instances (created if not found; DLC auto-enabled if name contains "Space Age") |
 | `DEFAULT_FACTORIO_VERSION` | No | `2.1` | Factorio version for auto-created mod packs |

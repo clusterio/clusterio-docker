@@ -28,7 +28,7 @@ if compgen -G "$DATA_DIR/*.lock" > /dev/null 2>&1; then
 fi
 
 # Honest readiness: the healthcheck requires this marker, written only when the
-# entrypoint reaches steady state (post-seeding) — clear any stale copy first.
+# entrypoint reaches steady state (after the first seeding pass) — clear any stale copy first.
 rm -f "$DATA_DIR/.seed-healthy"
 
 # Mirror Clusterio's on-disk cluster log to stdout (CLUSTERIO_LOG_TO_STDOUT).
@@ -174,7 +174,7 @@ gosu clusterio /clusterio/node_modules/.bin/clusteriocontroller run --config "$C
 CONTROLLER_PID=$!
 
 # Forward signals to the controller process for graceful shutdown
-trap 'kill $CONTROLLER_PID; wait $CONTROLLER_PID; exit $?' SIGTERM SIGINT
+trap '[ -z "$SEED_RETRY_PID" ] || kill "$SEED_RETRY_PID" 2>/dev/null || true; kill $CONTROLLER_PID; wait $CONTROLLER_PID; exit $?' SIGTERM SIGINT
 
 # Wait for controller to be ready. A controller that stops first (a plugin that throws while
 # loading, a config it cannot read) will never answer: exit with its status, so the container
@@ -206,6 +206,7 @@ fi
 # On first run, seed data via API (requires running controller)
 # Also re-attempt if a previous first run was interrupted (marker not written)
 SEED_MARKER="$DATA_DIR/.seed-complete"
+mark_seeded() { touch "$SEED_MARKER"; chown clusterio:clusterio "$SEED_MARKER"; echo "Seeding complete."; }
 
 # Time limit, in seconds, for the clusterioctl calls below: clusterioctl has no client-side
 # timeout and waits forever on a controller that does not answer (see seed-instances.sh).
@@ -278,28 +279,44 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
   # instance failed; the script has already logged which and why.
   SEED_RC=0
   /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" || SEED_RC=$?
+  if [ "$SEED_RC" -eq 75 ] && ! [[ "${SEED_RETRY_WAIT_SECONDS:=1800}" =~ ^[0-9]{1,7}$ ]]; then
+    echo "ERROR: SEED_RETRY_WAIT_SECONDS must be a whole number of seconds (0 turns the retry off), got '$SEED_RETRY_WAIT_SECONDS' — seeding is not retried in the background" >&2
+    SEED_RC=1
+  fi
 
   if [ "$SEED_RC" -eq 0 ]; then
     # Mark seeding as complete so restarts don't re-seed
-    touch "$SEED_MARKER"
-    chown clusterio:clusterio "$SEED_MARKER"
-    echo "Seeding complete."
+    mark_seeded
+  elif [ "$SEED_RC" -eq 75 ] && [ "$((10#$SEED_RETRY_WAIT_SECONDS))" -gt 0 ]; then
+    # Exit 75: the only failures are instances whose host is not connected. A second pass in
+    # the background waits for the hosts; it does not delay readiness, and the trap stops it.
+    echo "Seeding continues in the background: waiting up to $((10#$SEED_RETRY_WAIT_SECONDS))s for the hosts that are not connected yet."
+    (
+      HOST_WAIT_SECONDS=$((10#$SEED_RETRY_WAIT_SECONDS)) HOST_POLL_SECONDS=10 /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" &
+      trap 'kill "$!" 2>/dev/null; exit 143' TERM
+      if wait "$!"; then
+        mark_seeded
+      else
+        echo "WARNING: background instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the lines above." >&2
+      fi
+    ) &
+    SEED_RETRY_PID=$!
   else
     # Deliberately NOT fatal, and deliberately still "healthy" below. Aborting
     # here would exit the entrypoint and restart-loop the container on a
     # permanently bad instance.json, and marking the controller unhealthy would
     # block hosts (they gate on controller health) — turning a partial seeding
     # failure into a dead cluster. Instead: stay up, be loud, and withhold the
-    # marker so the next start retries. Existing instances are skipped by the
-    # idempotency check, so the retry is cheap.
-    echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR lines above." >&2
+    # marker so the next start retries. It skips an existing instance that has
+    # a host; an existing one without a host is a failure until it has one.
+    echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else
   # Not first run — upload any new mods added since last run (existing mods are skipped)
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
 fi
 
-# Honest readiness: everything above (config, bootstrap, seeding) completed —
+# Honest readiness: everything above (config, bootstrap, the first seeding pass) has ended —
 # only now does the healthcheck's marker requirement pass.
 touch "$DATA_DIR/.seed-healthy"
 echo "Entrypoint steady state reached — controller healthcheck can now pass"

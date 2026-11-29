@@ -14,7 +14,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 
 | Test | Script under test | What it covers |
 |---|---|---|
-| `seed-instances-order.test.sh` | `scripts/seed-instances.sh` | No instance config is pushed after `instance assign`; each seed folder's host is addressed by the id its token names; calls that never answer |
+| `seed-instances-order.test.sh` | `scripts/seed-instances.sh` | No instance config is pushed after `instance assign`; each seed folder's host is addressed by the id its token names; calls that never answer; no instance is created for a host that is not connected (exit 75 when that is the only failure, 1 beside any other failure) and a later run with the host connected seeds it; an existing instance with a host is skipped even when the host is offline, and one without a host is an error; an `instance list` or `host list` answer that cannot be read creates nothing |
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |

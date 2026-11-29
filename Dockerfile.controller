@@ -130,7 +130,7 @@ COPY scripts/patches/disable-immutable-cache.js /scripts/patches/disable-immutab
 COPY --chmod=755 scripts/controller-entrypoint.sh /controller-entrypoint.sh
 
 # Honest readiness (#20): HTTP up AND the entrypoint reached steady state
-# (seeding complete) — kills the "healthy while seeding is mid-flight" class
+# (the first seeding pass has ended) — kills the "healthy while seeding is mid-flight" class
 # that forced consumers to run `up -d` twice. start-period covers first-run
 # seeding (mod uploads etc.).
 HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=6 \

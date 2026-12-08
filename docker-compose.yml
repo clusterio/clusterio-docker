@@ -18,8 +18,8 @@
 #      - container_name & hostname: clusterio-host-N
 #      - HOST_NAME: clusterio-host-N (MUST match for auto-token loading)
 #      - Ports: 34N00-34N09:34N00-34N09/udp
-#      - Volume: host-N-data
-#   3. Add host-N-data volume at the bottom
+#      - Volumes: host-N-data, host-N-factorio
+#   3. Add the host-N-data and host-N-factorio volumes at the bottom
 #   4. Include the seed-mods mount: ./seed-data/mods:/clusterio/seed-mods:ro
 #
 # IMPORTANT: Host names MUST follow the pattern "clusterio-host-N" for
@@ -96,6 +96,7 @@ services:
     volumes:
       - host-1-data:/clusterio/data
       - host-1-logs:/clusterio/logs
+      - host-1-factorio:/opt/factorio
       - factorio-client:/opt/factorio-client
       - shared-tokens:/clusterio/tokens:ro
       - ./seed-data/mods:/clusterio/seed-mods:ro
@@ -115,6 +116,7 @@ services:
     volumes:
       - host-2-data:/clusterio/data
       - host-2-logs:/clusterio/logs
+      - host-2-factorio:/opt/factorio
       - shared-tokens:/clusterio/tokens:ro
       - ./seed-data/mods:/clusterio/seed-mods:ro
 
@@ -150,6 +152,8 @@ volumes:
   host-2-logs:
   host-1-data:        # Host 1 persistent data (config, instances, logs)
   host-2-data:        # Host 2 persistent data
+  host-1-factorio:    # Headless Factorio that Clusterio downloads at runtime, one folder per version
+  host-2-factorio:
   prometheus-data:    # Prometheus metrics storage
   shared-tokens:      # Token exchange between controller and hosts
   factorio-client:    # Factorio game client (persists across `down -v`)

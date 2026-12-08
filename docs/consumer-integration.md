@@ -180,6 +180,7 @@ seed-data/
 | Host hostnames must follow `clusterio-host-N` | The token file is named after the host (`clusterio-host-N.token`), and the controller issues files for N in 1..`HOST_COUNT` only |
 | Host ids are not N | The controller assigns them (at random on new clusters; hosts upgraded from 2.0.3 keep theirs) and the host takes its id from its token. Host names are not unique in Clusterio 2.1: address hosts by id in scripts, by name only when one host has it |
 | External plugins mount must be **read-write** | `npm install` runs inside each plugin directory |
+| A host without the game client needs a volume at `/opt/factorio` to keep its Factorio | Clusterio downloads the headless version an instance needs into that directory. Without a volume it is in the container and is downloaded again each time the container is recreated |
 | `factorio-client` volume should be `external: true` | Preserves the downloaded game client across `docker compose down -v` |
 | Game port ranges auto-derive from the name's number | `clusterio-host-N` → ports `34000 + N × 100` to `+99` (N=1 → `34100-34199`, N=10 → `35000-35099`; `34N00-34N99` below is shorthand for this). Fresh hosts only; a saved range is kept |
 | Every container that mounts `shared-tokens` can read `config-control.json` | It is the cluster-admin credential for `INIT_CLUSTERIO_ADMIN`, and the volume also holds every host's token. Host containers are inside the controller's trust domain. A remote host authenticates with `CLUSTERIO_HOST_TOKEN` and never mounts the volume |
@@ -296,8 +297,9 @@ locked while it runs; some local-only fields require a pre-start hook instead.
 
 The base Compose file mounts controller `/clusterio/data`, `/clusterio/mods`,
 `/clusterio/static`, `/clusterio/tokens` and `/clusterio/logs`, plus each host's
-data and logs. Host mods are a downloadable cache. Preserve the Factorio installation
-volume to avoid downloading it again. Include configured plugin storage in backups.
+data, logs and downloaded headless Factorio (`/opt/factorio`). Host mods are a downloadable
+cache. Preserve the Factorio volumes (`host-N-factorio`, and `factorio-client` on a host with
+the game client) to avoid downloading Factorio again. Include configured plugin storage in backups.
 
 **Existing installations must migrate before recreating containers.** Empty volumes hide
 the old container directories; a container's writable layer is not persistent storage.

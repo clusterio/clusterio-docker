@@ -190,6 +190,7 @@ The mounts of the default `docker-compose.yml`:
 | Host | `/clusterio/logs` | Log files |
 | Host | `/clusterio/tokens` | Token from controller (read-only) |
 | Host | `/clusterio/seed-mods` | Mod cache from seed data (read-only bind mount) |
+| Host | `/opt/factorio` | Headless Factorio that Clusterio downloads at runtime, one folder per version (unused while the host runs the game client) |
 | Host | `/opt/factorio-client` | Runtime-downloaded game client (`external: true`, survives `down -v`) |
 
 ### Data Volume Structure
@@ -277,7 +278,7 @@ These are set at build time with `--build-arg`, or through the `docker-compose.d
 | `CLUSTERIO_VERSION` | `2.1.2` | Pinned Clusterio version for the `release` target — all `@clusterio/*` packages install at this version. Ignored by `custom`. |
 | `CLUSTERIO_PLUGINS` | `all` | Bundled plugins of a `release` build: `all`, `none`, or a comma-separated selection. See [Selecting bundled plugins](docs/consumer-integration.md#selecting-bundled-plugins-in-release-builds). |
 | `NODE_IMAGE` | `node:24-bookworm-slim@sha256:…` | Base Node image, pinned by digest for reproducible builds |
-| `BAKE_FACTORIO_HEADLESS` | `false` | Bake Factorio headless into the image. **Default `false`** — images ship no Factorio (Wube's EULA forbids redistributing it); Clusterio downloads it at runtime. Set `true` only for private/offline images. |
+| `BAKE_FACTORIO_HEADLESS` | `false` | Bake Factorio headless into the image. **Default `false`** — images ship no Factorio (Wube's EULA forbids redistributing it); Clusterio downloads it at runtime. Set `true` only for private/offline images, and leave the `host-N-factorio` mount out of the compose file for them: a volume that already has content hides the Factorio baked into a newer image. |
 | `FACTORIO_HEADLESS_TAG` | `stable` | Factorio headless version to bake (only used when `BAKE_FACTORIO_HEADLESS=true`) |
 | `FACTORIO_HEADLESS_SHA256` | *(unset)* | SHA256 checksum for the baked headless archive (bake-only; skips verification if empty) |
 | `INSTALL_FACTORIO_CLIENT` | `false` | Install full game client for graphical asset export (host only) |

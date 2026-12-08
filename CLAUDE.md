@@ -125,7 +125,7 @@ clusterio-docker/
    └── Download once → stored in external volume (/opt/factorio-client), persists across restarts
 5. Select Factorio directory: volume client → image client → headless
    - The **headless** path (`/opt/factorio`) is a **multi-version parent directory**, **empty by default** — Clusterio downloads the mod-pack's target headless version at runtime on Linux (Wube's EULA forbids bundling it). A non-direct layout is what enables that; `BAKE_FACTORIO_HEADLESS=true` pre-bakes a version in a subdir for private/offline images. The **client** paths are direct installs (no auto-update; pinned to the baked/downloaded client).
-   - Runtime-downloaded headless versions land in `/opt/factorio` on the **image layer** (a cache), so they survive `restart` but are re-downloaded after `down`/recreate. Mount a volume at `/opt/factorio` if you want downloaded versions to persist.
+   - Runtime-downloaded headless versions land in `/opt/factorio`. The default `docker-compose.yml` mounts a named volume there (`host-N-factorio`), so they survive a recreate; `down -v` removes it. Without that mount they are in the container's writable layer: they survive `restart` and are downloaded again after a recreate. A volume that already has content hides the headless baked into a newer image (`BAKE_FACTORIO_HEADLESS=true`), so leave the mount out for such an image.
 6. No config-host.json yet? → wait for a token (CLUSTERIO_HOST_TOKEN or clusterio-host-N.token, up to 300s, then exit 1)
 7. Configure host via configure-host.cjs reconcile (fresh volume: `config create` first; a failed first
    configuration removes config-host.json again). Token: CLUSTERIO_HOST_TOKEN, then token file, then saved
@@ -275,6 +275,7 @@ The custom target uses a multi-stage build: a builder stage runs `pnpm install` 
 | `/clusterio/tokens` | Shared token exchange | Controller: rw, Hosts: ro |
 | `/clusterio/seed-data` | Seed data for first run | Controller only, read-only |
 | `/clusterio/seed-mods` | Mod pre-cache for hosts | Hosts only, read-only |
+| `/opt/factorio` | Headless Factorio downloaded at runtime, one folder per version | Hosts only; named volume per host (`host-N-factorio`), removed by `down -v` |
 | `/opt/factorio-client` | Runtime-downloaded game client | `external: true` — survives `down -v` |
 | `/clusterio/external_plugins` | External plugin directories | **Must be read-write** (npm install runs) |
 

@@ -11,6 +11,19 @@ traces back to its notice.
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-08
+
+- **A host keeps the headless Factorio it downloads.** `docker-compose.yml` mounts a named
+  volume, `host-N-factorio`, at `/opt/factorio` on each host. Before, the download was in the
+  container, and a host without the game client fetched its Factorio version from
+  factorio.com again each time its container was recreated, which every image update does.
+  With the new compose file such a host downloads once more into the empty volume and reuses
+  it from then on. A compose file of your own needs the same mount. Old versions stay in the
+  volume until you delete their folders, and `docker compose down -v` removes it. Images are
+  unchanged. Leave the mount out for a private image built with
+  `BAKE_FACTORIO_HEADLESS=true`: an existing volume hides the Factorio baked into a newer
+  image.
+
 ## 2026-11-28
 
 - **Seeding creates no instance for a host that is not connected, and seeds it in the

@@ -590,8 +590,8 @@ CLUSTERIO_NPM_PLUGINS=<plugin>@<version>,<other-plugin>@<version>
   retries the install.
 - These checks do not prove that a plugin loads. A controller that stops while starting,
   for example because a plugin throws, exits its container; `docker logs` shows the cause.
-- Do not mount folders or a volume inside `/clusterio/node_modules`: the install needs to
-  write there, and a volume would keep the previous image's packages after an image upgrade.
+- Keep `/clusterio/node_modules` in the image. A volume there can hide updated packages.
+  If you mounted individual packages, see [Migrating manual plugin mounts](#migrating-manual-plugin-mounts).
 - Release images only; a `custom` (source) build refuses the variable.
 - Name only packages you trust: a plugin is code that runs inside the controller and the
   hosts, and installing it runs its npm install scripts.
@@ -606,6 +606,25 @@ RUN gosu clusterio node /scripts/install-npm-plugins.cjs "<plugin>@<version> <ot
 ```
 
 and the same two lines on `clusterio-docker-host`.
+
+### Migrating manual plugin mounts
+
+If you previously kept plugins across upgrades by mounting packages like
+`/clusterio/node_modules/my-plugin` or `/clusterio/node_modules/@scope`, npm can fail
+with `EBUSY: resource busy or locked, rename`. Linux cannot rename a mount point,
+even a writable one. Installing an unrelated plugin can trigger this. Before running
+npm, the installer checks for mounts inside `/clusterio/node_modules/` and stops
+with the conflicting container paths when it finds them.
+
+1. Back up any modified plugin code. Remove the plugin **and dependency mount mappings**
+   from the controller and every affected host. Keep the original files and data volumes.
+2. For published plugins, set the same pinned `CLUSTERIO_NPM_PLUGINS` on the controller
+   and every host. For a local fork, use a writable [plugin folder](#plugins-from-a-folder)
+   at `/clusterio/external_plugins/<plugin-name>` instead. Use the plugin's declared
+   name and include its `package.json`. Choose one installation method per plugin.
+3. Recreate the affected containers (`docker compose up -d` after editing Compose).
+   A restart keeps the old mounts. Check the startup logs and verify the plugin
+   appears on the controller and each host.
 
 ### Plugins from a folder
 

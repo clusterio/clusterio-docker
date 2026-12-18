@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
-const {parse, upToDate, problems, install, MARKER} = require("../scripts/install-npm-plugins.cjs");
+const {parse, upToDate, problems, packageMounts, install, MARKER} = require("../scripts/install-npm-plugins.cjs");
 
 function fixture(run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "install-npm-plugins-"));
@@ -40,6 +40,18 @@ test("anything npm would not read as a registry package is refused before npm ru
   assert.throws(() => parse("@clusterio/plugin-global_chat"), /CLUSTERIO_PLUGINS build argument/);
   assert.throws(() => parse("@clusterio/lib@2.1.3"), /belongs to the image/);
   assert.throws(() => parse("timeshade timeshade@0.1.1"), /listed twice/);
+});
+
+test("only mount destinations inside the installation's node_modules can block package renames", () => {
+  const targets = ["/clusterio/node_modules/old-plugin", "/clusterio/node_modules/@scope",
+    "/clusterio/node_modules/@scope/lib", "/clusterio/node_modules/lib/node_modules/nested"];
+  const ignored = ["/clusterio/node_modules", "/clusterio/node_modules-backup/lib",
+    "/clusterio/external_plugins/plugin/node_modules/lib", "/clusterio/data"];
+  const info = [...targets, ...ignored].map((target, i) =>
+    `${i + 10} 1 8:1 /clusterio/node_modules/source ${target} rw shared:1 - ext4 /dev/sda rw`
+  ).join("\n");
+  assert.deepEqual(packageMounts("/clusterio", info + "\n"), targets);
+  assert.deepEqual(packageMounts("/clusterio", ""), []);
 });
 
 test("a verified install is skipped only for the same list with every package still present", () => fixture((root, put) => {

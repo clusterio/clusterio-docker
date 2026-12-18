@@ -78,6 +78,27 @@ function problems(root, specs, satisfies = satisfier(root)) {
   return found;
 }
 
+// npm renames packages while reconciling the entire dependency tree. Linux refuses
+// to rename a mount point (EBUSY), even when the mount is writable.
+function packageMounts(root, mountinfo) {
+  const prefix = root + "/node_modules/";
+  // Field 5 is the container destination. Keep procfs escapes for whitespace in logs.
+  return mountinfo.split("\n").map(line => line.split(" ", 5)[4])
+    .filter(target => target?.startsWith(prefix));
+}
+
+function checkPackageMounts(root) {
+  let info;
+  try { info = fs.readFileSync("/proc/self/mountinfo", "utf8"); }
+  catch { return; } // Without procfs let npm report any failure as before.
+  const mounts = packageMounts(root, info);
+  if (mounts.length) {
+    throw new Error("npm cannot rename mounted dependencies (EBUSY): " + mounts.join(", ") +
+      ". Remove these mounts from the container configuration and recreate the container. " +
+      "Keep the source files. Mount local plugins under /clusterio/external_plugins instead.");
+  }
+}
+
 function install(root, value) {
   const specs = parse(value);
   if (!specs.length) return;
@@ -87,6 +108,7 @@ function install(root, value) {
     throw new Error("npm plugins are not supported on custom (source) builds; mount the plugin's source at /clusterio/external_plugins instead");
   const list = specs.map(s => s.spec).join(" ");
   if (upToDate(root, specs)) return console.log("npm plugins already installed: " + list);
+  checkPackageMounts(root);
   console.log("Installing npm plugins: " + list);
   fs.rmSync(path.join(root, MARKER), { force: true });
   try {
@@ -101,7 +123,7 @@ function install(root, value) {
   for (const { name } of specs) console.log("  Installed " + name + "@" + manifest(root, name).version);
 }
 
-module.exports = { parse, upToDate, problems, install, MARKER };
+module.exports = { parse, upToDate, problems, packageMounts, install, MARKER };
 if (require.main === module) {
   // Every argument is part of the list, so a quoted list and one package per argument both work.
   try { install(ROOT, process.argv.slice(2).join(" ")); } catch (error) {

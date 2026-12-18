@@ -63,7 +63,9 @@ Choose a single case with `--case NAME`. Omitting it runs every case. The `npm-p
 runs on release-target images only and needs no network: it starts `tests/npm-registry.cjs`
 in a container of the host image, which serves the two packages under `tests/npm-fixture/`
 (a plugin with `@clusterio/*` peer ranges, and its dependency), and points the host at it
-with `NPM_CONFIG_REGISTRY`. npm also asks a registry about the `@clusterio/*` packages the
+with `NPM_CONFIG_REGISTRY`. It checks that a mount on a dependency stops the host before
+npm runs, then reuses the same host data without that mount and verifies the install
+and a restart with the registry offline. npm also asks a registry about the `@clusterio/*` packages the
 plugin names as peers; the fixture registry answers from the image's own installation and
 serves none of their tarballs. The case fails when npm requests anything the registry does
 not hold; the requests are in the report as `npmRegistryRequests`.

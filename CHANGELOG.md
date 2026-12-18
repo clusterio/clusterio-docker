@@ -11,6 +11,14 @@ traces back to its notice.
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-18
+
+- **Mounted npm dependencies.** Before installing `CLUSTERIO_NPM_PLUGINS`, controllers
+  and hosts now stop and list mounts inside `/clusterio/node_modules/` that can cause
+  `EBUSY` during package renames. [Remove those mappings and recreate the affected
+  containers](README.md#migrating-manual-plugin-mounts). Keep local forks under
+  `/clusterio/external_plugins`.
+
 ## 2026-12-08
 
 - **A host keeps the headless Factorio it downloads.** `docker-compose.yml` mounts a named

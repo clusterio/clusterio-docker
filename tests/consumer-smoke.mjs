@@ -360,7 +360,18 @@ try {
     const ready=/^registry ready: ci_npm_fixture, ci_npm_fixture_dep$/m;
     await until(()=>ready.test(logsOf(registry)) || JSON.parse(docker("inspect",registry))[0].State.Status==="exited","fixture registry");
     assert.match(logsOf(registry),ready,"the fixture registry did not start:\n"+logsOf(registry).slice(-2000));
-    await restartHost({CLUSTERIO_NPM_PLUGINS:spec,NPM_CONFIG_REGISTRY:"http://npm-registry:4873/"});
+    // A legacy dependency mount blocks npm. Recreate with the same data and no mount to recover.
+    const env={CLUSTERIO_NPM_PLUGINS:spec,NPM_CONFIG_REGISTRY:"http://npm-registry:4873/"};
+    const target="/clusterio/node_modules/ci_npm_fixture_dep";
+    docker("stop","-t","60",host);remove(host);
+    create(host,report.images.host,[...hostArgs(env),"--tmpfs",target]);docker("start",host);
+    assert.equal(await exitCodeOf(host,"mounted dependency"),1);
+    const log=logsOf(host);
+    assert.ok(log.includes("ERROR: CLUSTERIO_NPM_PLUGINS: npm cannot rename mounted dependencies (EBUSY): "+target));
+    assert.ok(log.includes("/clusterio/external_plugins"));
+    assert.ok(!log.includes("Installing npm plugins:"),"npm ran despite a mounted dependency");
+    remove(host);
+    await restartHost(env);
     assert.ok(logsOf(host).includes("Installed "+spec));
     assert.match(local(host,"host","plugin","list"),/ - ci_npm_fixture$/m);
     // npm asked this registry for nothing it does not hold: the plugin, its dependency, and

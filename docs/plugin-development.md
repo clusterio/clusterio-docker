@@ -133,5 +133,5 @@ installer to accept your package, and for Clusterio to load it:
 
 ## Worked example
 
-[`solarcloud7/clustorio-atlas`](https://github.com/solarcloud7/clustorio-atlas) is a plugin
+[`solarcloud7/clusterio-atlas`](https://github.com/solarcloud7/clusterio-atlas) is a plugin
 project developed against these images.

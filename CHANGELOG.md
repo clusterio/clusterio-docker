@@ -19,6 +19,9 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   stays at 2.1.2.
 - **The GitHub Release of a revision pin lists every change since the previous pin.** It
   listed the top entry of this file only.
+- **Discord Chat Relay can be turned on with one line in `.env`** (off by default). See
+  [Discord Chat Relay](docs/consumer-integration.md#discord-chat-relay). The images do not
+  change for it.
 - **Docs.** The README says how to recover a host that was killed while unpacking a Factorio
   download: the volume added on 2026-12-08 keeps the incomplete version. Examples no longer
   name `2.1.2.r1` as the pin to use; take the newest from the

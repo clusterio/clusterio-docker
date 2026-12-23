@@ -13,8 +13,12 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-22
 
+- **Security update: the images run Node.js 24.24.0 (was 24.22.3).** Both images. Node's
+  [24.24.0 notes](https://nodejs.org/en/blog/release/v24.24.0) list the fixes, among them TLS
+  and HTTP/2 ones rated high. Pull the new images and recreate the containers. Clusterio
+  stays at 2.1.2.
 - **The GitHub Release of a revision pin lists every change since the previous pin.** It
-  listed the top entry of this file only. Images are unchanged.
+  listed the top entry of this file only.
 - **Docs.** The README says how to recover a host that was killed while unpacking a Factorio
   download: the volume added on 2026-12-08 keeps the incomplete version. Examples no longer
   name `2.1.2.r1` as the pin to use; take the newest from the

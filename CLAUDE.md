@@ -57,6 +57,7 @@ clusterio-docker/
 │   └── external_plugins/          # External Clusterio plugins
 ├── tools/
 │   ├── build-custom-context.py    # Builds custom-target images from an existing Clusterio checkout
+│   ├── check-udp-ports.cjs        # Shows whether the outgoing UDP port is rewritten (README, Troubleshooting)
 │   ├── deploy-cluster.ps1         # Hot-deploy compiled Clusterio source to running containers
 │   └── get-admin-token.ps1        # Retrieve admin token from running controller
 ├── tests/                         # Unit tests and the container acceptance runner (tests/README.md)

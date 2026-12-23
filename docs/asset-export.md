@@ -40,6 +40,13 @@ the `factorio-client` volume (one-time). Details that matter:
 - The token is passed to curl via a **stdin config** (`-K -`), so it never appears in the
   process list.
 - Create the volume once before first use: `docker volume create factorio-client`.
+- A dropped connection resumes where it stopped. When factorio.com limits downloads from your
+  address (HTTP 429), the host waits 5 minutes, then longer, up to an hour between requests,
+  and starts once the download worked. Restarting the container sends another request sooner.
+- Wrong credentials, or a wrong build or tag, are reported once as `ERROR: factorio.com refused
+  the game client download`, and the container exits an hour later. Correct `.env` and run
+  `docker compose up -d`.
+- `SKIP_CLIENT=true` starts a host that is waiting without the client.
 
 The build-time alternative (`INSTALL_FACTORIO_CLIENT=true` in the dev overlay / `Dockerfile.host`)
 exists for offline/private images — prefer the runtime path. If you do bake, credentials are

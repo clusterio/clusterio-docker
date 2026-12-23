@@ -37,6 +37,7 @@ clusterio-docker/
 │   ├── seed-instances.sh          # Instance creation, assignment, save upload, auto-start
 │   ├── export-host-lib.sh         # Sourced by seed-instances.sh + regenerate-export-data.sh: what counts as a headless host
 │   ├── seed-mods.sh               # Mod upload to controller
+│   ├── download-client.sh         # Sourced by host-entrypoint.sh: game client download (resume, 429 and refusal handling)
 │   ├── install-plugins.sh         # Sourced by both entrypoints: external plugin npm install, CLUSTERIO_NPM_PLUGINS
 │   ├── clusterio-packages.cjs     # Shared: @clusterio/* package names, npm overrides, version drift scan, peer-range rule
 │   ├── install-release.cjs        # Release target: npm install of @clusterio/* at CLUSTERIO_VERSION + CLUSTERIO_PLUGINS (exact versions)
@@ -125,7 +126,10 @@ clusterio-docker/
 2. Install external plugins (npm install if mounted); CLUSTERIO_NPM_PLUGINS set? → install-npm-plugins.cjs (any failure → exit 1)
 3. Pre-cache seed mods (copy from seed-mods mount → host mods dir)
 4. Runtime client download (if FACTORIO_USERNAME + FACTORIO_TOKEN set, no client yet, SKIP_CLIENT!=true)
-   └── Download once → stored in external volume (/opt/factorio-client), persists across restarts
+   ├── Download once → stored in external volume (/opt/factorio-client), persists across restarts
+   └── download-client.sh: dropped connection → resume after 5 s, 5xx → after 30 s (30 attempts, then exit 1);
+       429 → wait 5 min doubling to 1 h, or `Retry-After`, without giving up; 401/403/other 4xx or a login
+       page → ERROR, wait 1 h, exit 1 (a restart policy would otherwise repeat the request at once)
 5. Select Factorio directory: volume client → image client → headless
    - The **headless** path (`/opt/factorio`) is a **multi-version parent directory**, **empty by default** — Clusterio downloads the mod-pack's target headless version at runtime on Linux (Wube's EULA forbids bundling it). A non-direct layout is what enables that; `BAKE_FACTORIO_HEADLESS=true` pre-bakes a version in a subdir for private/offline images. The **client** paths are direct installs (no auto-update; pinned to the baked/downloaded client).
    - Runtime-downloaded headless versions land in `/opt/factorio`. The default `docker-compose.yml` mounts a named volume there (`host-N-factorio`), so they survive a recreate; `down -v` removes it. Without that mount they are in the container's writable layer: they survive `restart` and are downloaded again after a recreate. A volume that already has content hides the headless baked into a newer image (`BAKE_FACTORIO_HEADLESS=true`), so leave the mount out for such an image.

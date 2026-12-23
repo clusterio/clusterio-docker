@@ -1,0 +1,189 @@
+// scripts/download-client.sh against a local HTTP server that answers like factorio.com can:
+// what is resumed, what is retried and after how long, and what stops the download.
+// `sleep` is replaced by a function that records the seconds, so no test waits.
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const script = path.join(__dirname, "../scripts/download-client.sh");
+const archive = Buffer.from(Array.from({length: 1000}, (_, i) => i % 251));
+const skip = process.platform === "win32" && "the script runs in the Linux image";
+
+const status = (code, headers = {}) => (request, response) => { response.writeHead(code, headers).end("body"); };
+const loginPage = status(200, {"Content-Type": "text/html; charset=utf-8"});
+
+// Serves the archive from the requested byte; `length` cuts the connection after that many bytes.
+const send = length => (request, response) => {
+  const match = /^bytes=(\d+)-$/.exec(request.headers.range || "");
+  const start = match ? Number(match[1]) : 0;
+  if (start >= archive.length) {
+    response.writeHead(416, {"Content-Range": `bytes */${archive.length}`}).end();
+    return;
+  }
+  response.writeHead(match ? 206 : 200, {
+    "Content-Length": archive.length - start,
+    "Content-Range": `bytes ${start}-${archive.length - 1}/${archive.length}`,
+  });
+  if (length === undefined) { response.end(archive.subarray(start)); return; }
+  response.write(archive.subarray(start, start + length), () => setTimeout(() => response.destroy(), 20));
+};
+const ignoresRange = (request, response) => { response.writeHead(200, {"Content-Length": archive.length}).end(archive); };
+
+// Runs the download. The last answer repeats. `partial` is what an earlier run left behind.
+async function download(t, answers, {partial, sleep = 'echo "$1" >> "$SLEEPS"', onOutput} = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "download-client-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const ranges = [];
+  const server = http.createServer((request, response) => {
+    ranges.push(request.headers.range);
+    answers[Math.min(ranges.length, answers.length) - 1](request, response);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const file = path.join(dir, "archive");
+  if (partial) fs.writeFileSync(file, partial);
+  const child = spawn("bash", ["-c", `set -eo pipefail
+source "$1"
+sleep() { ${sleep}; }
+download_client_archive "$2" <<< "url = \\"$URL\\""
+echo "download returned"`, "bash", script, file], {env: {
+    ...process.env, SLEEPS: path.join(dir, "sleeps"),
+    URL: `http://127.0.0.1:${server.address().port}/client?username=someone&token=secret-token`,
+  }});
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on("data", data => { output += data; if (onOutput) onOutput(output, child); });
+  }
+  const code = await new Promise(resolve => child.on("close", resolve));
+  assert.doesNotMatch(output, /secret-token|someone/, "the credentials are not logged");
+  const read = name => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name)) : null);
+  const sleeps = String(read("sleeps") || "").split("\n").filter(Boolean).map(Number);
+  return {code, output, ranges, sleeps, file: read("archive"), done: output.includes("download returned")};
+}
+
+test("downloads the archive with one request", {skip}, async t => {
+  const result = await download(t, [send()]);
+  assert.equal(result.code, 0);
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+  assert.deepEqual(result.sleeps, []);
+});
+
+test("follows a redirect", {skip}, async t => {
+  const result = await download(t, [status(302, {Location: "/archive"}), send()]);
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+});
+
+test("resumes a dropped connection after 5 seconds", {skip}, async t => {
+  const result = await download(t, [send(400), send(300), send()]);
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+  assert.deepEqual(result.ranges, [undefined, "bytes=400-", "bytes=700-"]);
+  assert.deepEqual(result.sleeps, [5, 5]);
+});
+
+test("starts over when the server cannot resume", {skip}, async t => {
+  const result = await download(t, [ignoresRange], {partial: "partial"});
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+  assert.deepEqual(result.ranges, ["bytes=7-", undefined]);
+});
+
+test("uses an archive that was completed before the container stopped", {skip}, async t => {
+  const result = await download(t, [send()], {partial: archive});
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+  assert.equal(result.ranges.length, 1);
+  assert.deepEqual(result.sleeps, []);
+});
+
+test("discards a partial archive that does not fit", {skip}, async t => {
+  for (const first of [send(), status(416)]) {
+    const result = await download(t, [first, send()], {partial: Buffer.alloc(1500)});
+    assert.ok(result.done);
+    assert.deepEqual(result.file, archive);
+    assert.deepEqual(result.sleeps, [5]);
+  }
+});
+
+test("retries server errors after 30 seconds and gives up after 30 attempts", {skip}, async t => {
+  const recovered = await download(t, [status(503), status(500), send()]);
+  assert.ok(recovered.done);
+  assert.deepEqual(recovered.sleeps, [30, 30]);
+
+  const failed = await download(t, [status(503)]);
+  assert.equal(failed.code, 1);
+  assert.equal(failed.ranges.length, 30);
+  assert.match(failed.output, /ERROR: game client download failed after 30 attempts \(last: HTTP 503\)/);
+});
+
+test("waits longer after each 429, without a limit on the attempts", {skip}, async t => {
+  const result = await download(t, [...Array(7).fill(status(429)), send(400), send()]);
+  assert.ok(result.done);
+  assert.deepEqual(result.file, archive);
+  assert.deepEqual(result.sleeps, [300, 600, 1200, 2400, 3600, 3600, 3600, 5]);
+  assert.match(result.output, /limiting downloads from this address \(HTTP 429\)\. Trying again in 5 minute/);
+});
+
+test("waits as long as Retry-After asks, from a minute up to a day", {skip}, async t => {
+  const inTenMinutes = () => new Date(Date.now() + 600e3).toUTCString();
+  const result = await download(t, [
+    ...["900", "0", "0120", "99999999", "99999999999999999999", "nonsense", "Thu, 01 Jan 2026 00:00:00 GMT"]
+      .map(value => status(429, {"Retry-After": value})),
+    (request, response) => status(429, {"Retry-After": inTenMinutes()})(request, response),
+    send(),
+  ]);
+  assert.ok(result.done);
+  const last = result.sleeps.pop();
+  // Too long to be a number of seconds or not a date: the 5th and 6th wait without the header
+  assert.deepEqual(result.sleeps, [900, 60, 120, 86400, 3600, 3600, 60]);
+  assert.ok(last > 590 && last <= 600, `waits ${last} seconds until the date`);
+});
+
+test("keeps the partial archive while waiting for the limit", {skip}, async t => {
+  const result = await download(t, [send(400), status(429), send()]);
+  assert.ok(result.done);
+  assert.deepEqual(result.ranges, [undefined, "bytes=400-", "bytes=400-"]);
+  assert.deepEqual(result.file, archive);
+});
+
+test("a refused request is sent once, and the container waits an hour before it exits", {skip}, async t => {
+  for (const [answer, message] of [
+    [status(401), /HTTP 401\. Check FACTORIO_USERNAME and FACTORIO_TOKEN/],
+    [status(403), /HTTP 403\. Check FACTORIO_USERNAME and FACTORIO_TOKEN/],
+    [status(404), /HTTP 404\. Check FACTORIO_CLIENT_BUILD and FACTORIO_CLIENT_TAG/],
+    [loginPage, /a web page instead of the archive\. Check FACTORIO_USERNAME and FACTORIO_TOKEN/],
+  ]) {
+    const result = await download(t, [answer]);
+    assert.equal(result.code, 1);
+    assert.ok(!result.done);
+    assert.equal(result.ranges.length, 1);
+    assert.deepEqual(result.sleeps, [3600]);
+    assert.match(result.output, message);
+    assert.equal(result.file, null, "leaves no web page behind as an archive");
+  }
+});
+
+test("a login page does not discard a partial archive", {skip}, async t => {
+  const result = await download(t, [loginPage], {partial: "partial"});
+  assert.equal(result.code, 1);
+  assert.equal(result.ranges.length, 1);
+  assert.equal(String(result.file), "partial");
+});
+
+test("docker stop ends a wait at once", {skip}, async t => {
+  for (const [answer, message] of [[status(429), "HTTP 429"], [status(403), "exits in 1 hour"]]) {
+    const result = await download(t, [answer], {
+      sleep: 'command sleep "$1"',
+      onOutput: (output, child) => { if (output.includes(message)) setTimeout(() => child.kill("SIGTERM"), 200); },
+    });
+    assert.equal(result.code, 143);
+    assert.match(result.output, /Stopped before the host started/);
+    assert.equal(result.ranges.length, 1);
+  }
+});

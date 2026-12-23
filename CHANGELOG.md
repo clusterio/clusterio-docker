@@ -11,6 +11,27 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-23
+
+- **A game client download that factorio.com refuses is no longer repeated every few
+  seconds.** Host image, only for a host that downloads the game client
+  (`FACTORIO_USERNAME` + `FACTORIO_TOKEN`). Every failure used to be retried after 5 seconds,
+  30 times, and again after each restart of the container. Now:
+  - HTTP 429 (factorio.com limits this address): the host waits 5 minutes, then 10, 20, 40 and
+    60, or as long as the answer's `Retry-After` asks, and goes on until the download works.
+  - HTTP 401, 403 or a login page (wrong credentials) and other 4xx answers (wrong
+    `FACTORIO_CLIENT_BUILD` or `FACTORIO_CLIENT_TAG`): one request, an `ERROR` naming the
+    variables to check, and the container exits after an hour instead of at once, so that its
+    restart policy does not repeat the request. Correct the values and run
+    `docker compose up -d`; that does not wait for the hour.
+  - Server errors (5xx) are retried after 30 seconds. Dropped connections resume after 5
+    seconds, as before.
+  - An archive that was complete when the container stopped is unpacked on the next start.
+    Before, that host failed on every start until the container was recreated.
+
+  The host does not start while it waits, as before while it downloaded. `SKIP_CLIENT=true`
+  starts it without the game client.
+
 ## 2026-12-22
 
 - **Security update: the images run Node.js 24.24.0 (was 24.22.3).** Both images. Node's

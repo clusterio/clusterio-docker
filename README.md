@@ -875,6 +875,10 @@ docker build -f Dockerfile.controller -t clusterio-controller .
 docker build -f Dockerfile.host -t clusterio-host .
 ```
 
+If you create and remove clusters often, the
+[local download cache](tools/factorio-cache/README.md) keeps each Factorio version on your
+machine, so that it is downloaded from factorio.com only once.
+
 ---
 
 ## License

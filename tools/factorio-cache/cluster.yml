@@ -1,0 +1,30 @@
+# Overlay: the hosts of docker-compose.yml download Factorio through the local cache.
+#   docker compose -f docker-compose.yml -f tools/factorio-cache/cluster.yml up -d
+# Start the cache first (README.md in this folder).
+
+x-cached: &cached
+  networks:
+    - clusterio-net
+    - factorio-cache
+
+services:
+  clusterio-host-1:
+    <<: *cached
+    environment: &trust
+      - NODE_EXTRA_CA_CERTS=/factorio-cache-cert/cert.pem
+      - CURL_CA_BUNDLE=/factorio-cache-cert/bundle.pem
+    volumes: &cert
+      - factorio-cache-cert:/factorio-cache-cert:ro
+
+  clusterio-host-2:
+    <<: *cached
+    environment: *trust
+    volumes: *cert
+
+networks:
+  factorio-cache:
+    external: true
+
+volumes:
+  factorio-cache-cert:
+    external: true

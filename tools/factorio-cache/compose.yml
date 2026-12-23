@@ -1,0 +1,40 @@
+# Local cache for Factorio downloads (development only). See README.md in this folder.
+#   docker compose -f tools/factorio-cache/compose.yml up -d
+name: factorio-cache
+
+services:
+  factorio-cache:
+    # The host image has everything the cache needs: Node.js and openssl.
+    image: ghcr.io/clusterio/clusterio-docker-host:${CLUSTERIO_IMAGE_TAG:-latest}
+    container_name: factorio-cache
+    entrypoint: ["node", "/factorio-cache/server.cjs"]
+    environment:
+      # DNS servers that know the real factorio.com; the containers' own DNS names this cache.
+      - FACTORIO_CACHE_DNS=${FACTORIO_CACHE_DNS:-1.1.1.1,8.8.8.8}
+    volumes:
+      - ./server.cjs:/factorio-cache/server.cjs:ro
+      - files:/cache
+      - cert:/cache-cert
+    # No published port: only containers on this network reach it. It hands out a cached game
+    # client without asking for a login.
+    networks:
+      default:
+        aliases:
+          - factorio.com
+          - www.factorio.com
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-ksf", "-o", "/dev/null", "https://localhost/__cache/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+networks:
+  default:
+    name: factorio-cache
+
+volumes:
+  files:
+    name: factorio-cache
+  cert:
+    name: factorio-cache-cert

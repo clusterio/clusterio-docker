@@ -68,6 +68,15 @@ function sendArchive(request, response, {cut} = {}) {
 }
 
 const body = async response => Buffer.from(await response.arrayBuffer());
+// A client can have the whole file a moment before the cache has stored it.
+async function stored(dir) {
+  for (let i = 0; i < 200; i++) {
+    const files = fs.readdirSync(dir).sort();
+    if (files.length && !files.some(name => name.endsWith(".part"))) return files;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  return fs.readdirSync(dir);
+}
 const get = async (url, options) => { const response = await fetch(url, options); return {response, data: await body(response)}; };
 
 test("ten requests at once ask factorio.com once, and later ones not at all", async t => {
@@ -78,10 +87,10 @@ test("ten requests at once ask factorio.com once, and later ones not at all", as
     assert.ok(data.equals(archive));
   }
   assert.equal(asked.length, 2, "one request and the redirect it was sent to");
+  assert.deepEqual(await stored(dir), ["2.1.25_headless_linux64"]);
   assert.ok((await get(base + headless)).data.equals(archive));
   assert.ok((await get(await start() + headless)).data.equals(archive), "also after a restart");
   assert.equal(asked.length, 2);
-  assert.deepEqual(fs.readdirSync(dir), ["2.1.25_headless_linux64"]);
 });
 
 test("answers while the file is still arriving", async t => {
@@ -106,11 +115,54 @@ test("the login is passed on, but not kept or logged", async t => {
   const {base, asked, logs, dir} = await setup(t);
   const client = "/get-download/2.1.25/expansion/linux64";
   assert.ok((await get(base + client + LOGIN)).data.equals(archive));
+  await stored(dir);
   assert.equal(asked[0], client + LOGIN);
   assert.ok((await get(`${base + client}?username=other&token=other`)).data.equals(archive));
   assert.equal(asked.length, 2, "another login does not download it again");
   const status = (await get(`${base}/__cache/status`)).data.toString();
   assert.doesNotMatch([...logs, ...fs.readdirSync(dir), status].join("\n"), /secret-token|someone/);
+});
+
+test("a wrong login is not held against another client", async t => {
+  const client = "/get-download/2.1.25/expansion/linux64";
+  for (const page of [false, true]) {
+    const {base, asked} = await setup(t, {download: (request, response) => {
+      if (!request.url.includes("wrong")) return false;
+      setTimeout(() => response.writeHead(page ? 302 : 403, page ? {Location: "/login"} : {}).end(), 100);
+      return true;
+    }});
+    const wrong = [get(`${base + client}?token=wrong`), get(`${base + client}?token=wrong`)];
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const right = await Promise.all([1, 2].map(() => get(base + client + LOGIN)));
+    for (const {response, data} of right) { assert.equal(response.status, 200); assert.ok(data.equals(archive)); }
+    for (const {response} of await Promise.all(wrong)) assert.equal(response.status, page ? 200 : 403);
+    assert.equal(asked.filter(url => url.startsWith(client)).length, 2, "one request for each login");
+  }
+});
+
+test("clients that wait together share a 429, whatever their login", async t => {
+  const {base, asked} = await setup(t, {download: (request, response) => {
+    setTimeout(() => response.writeHead(429).end(), 50);
+    return true;
+  }});
+  const results = await Promise.all(["?token=a", "?token=b", "?token=c"].map(login => get(base + headless + login)));
+  assert.deepEqual(results.map(({response}) => response.status), [429, 429, 429]);
+  assert.equal(asked.length, 1);
+});
+
+test("a refused version list is passed on", async t => {
+  const {base, count} = await setup(t, {versions: (response, asked) => {
+    if (asked <= 2) response.writeHead(429, {"Retry-After": "900"}).end("slow down");
+    else response.end(JSON.stringify(releases));
+  }});
+  for (const url of ["/get-download/stable/headless/linux64", "/api/latest-releases"]) {
+    const {response, data} = await get(base + url);
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), "900");
+    assert.equal(data.toString(), "slow down");
+  }
+  assert.equal(count("/get-download/"), 0);
+  assert.ok((await get(`${base}/get-download/stable/headless/linux64`)).data.equals(archive));
 });
 
 test("a refusal is passed on and not kept", async t => {
@@ -145,7 +197,37 @@ test("a dropped connection to factorio.com is resumed", async t => {
   const {base, dir} = await setup(t, {file: (request, response, count) => count <= 2 && sendArchive(request, response, {cut: 50000})});
   const {data} = await get(base + headless);
   assert.ok(data.equals(archive));
+  await stored(dir);
   assert.ok(fs.readFileSync(path.join(dir, "2.1.25_headless_linux64")).equals(archive));
+});
+
+test("a connection that stays down for a while does not lose what arrived", async t => {
+  const {base, asked, logs} = await setup(t, {
+    file: (request, response, count) => count === 1 && sendArchive(request, response, {cut: 50000}),
+    download: (request, response, count) => {
+      if (count === 2 || count === 3) { request.socket.destroy(); return true; }
+      if (count === 4) { response.writeHead(503).end(); return true; }
+      return false;
+    },
+  });
+  const {data} = await get(base + headless);
+  assert.ok(data.equals(archive));
+  assert.equal(asked.filter(url => url.startsWith("/get-download/")).length, 5);
+  assert.equal(logs.filter(line => line.includes("at 50000 of 300000 bytes, resuming")).length, 4);
+});
+
+test("a finished file is on disk before it gets its name", async t => {
+  const {base, dir} = await setup(t);
+  const open = fs.promises.open;
+  const synced = [];
+  t.mock.method(fs.promises, "open", async (...args) => {
+    const file = await open(...args);
+    const sync = file.sync.bind(file);
+    file.sync = async () => { synced.push(fs.readdirSync(dir)); await sync(); };
+    return file;
+  });
+  await get(base + headless);
+  assert.deepEqual(synced, [["2.1.25_headless_linux64.part"]]);
 });
 
 test("an incomplete file is never kept", async t => {
@@ -179,7 +261,7 @@ test("stable and latest are looked up in the version list, once", async t => {
   for (const version of ["stable", "2.1.25", "stable", "latest", "experimental"]) {
     assert.ok((await get(`${base}/get-download/${version}/headless/linux64`)).data.equals(archive));
   }
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["2.1.25_headless_linux64", "2.1.28_headless_linux64"]);
+  assert.deepEqual(await stored(dir), ["2.1.25_headless_linux64", "2.1.28_headless_linux64"]);
   assert.equal(count("/api/"), 1);
   assert.equal(count("/get-download/"), 2);
   assert.deepEqual(JSON.parse((await get(`${base}/api/latest-releases`)).data), releases);

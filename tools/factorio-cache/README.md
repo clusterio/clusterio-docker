@@ -52,7 +52,8 @@ Stop the clusters that use it first: Docker keeps a network and a volume that ar
   that is still arriving share that one download.
 - `stable`, `latest` and `experimental` are looked up in factorio.com's version list, at most
   once in 10 minutes. Files are kept by exact version.
-- A file is kept only when it has the announced size. A dropped connection is resumed.
+- A file is kept only when it has the announced size. A dropped connection is resumed for
+  about a minute.
 - Refusals (429, a wrong login, an unknown version) are passed on and not kept.
 - While the cache is stopped, containers on its network reach the real factorio.com.
 

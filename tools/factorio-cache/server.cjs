@@ -61,12 +61,25 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
     return Buffer.concat(chunks);
   }
 
+  // The headers of a refusal that a client needs.
+  function keep(response) {
+    const headers = {};
+    for (const name of ["content-type", "retry-after"]) {
+      if (response.headers[name]) headers[name] = response.headers[name];
+    }
+    return headers;
+  }
+
   async function latestReleases() {
     if (releases && Date.now() - releases.time < RELEASES_MAX_AGE) return releases.data;
     try {
       const response = await ask(new URL(RELEASES_URL));
       const body = await readBody(response);
-      if (response.statusCode !== 200) throw new Error(`HTTP ${response.statusCode}`);
+      if (response.statusCode !== 200) {
+        const refusal = new Error(`version list: HTTP ${response.statusCode}`);
+        if (response.statusCode >= 400) refusal.answer = {status: response.statusCode, headers: keep(response), body};
+        throw refusal;
+      }
       releases = {time: Date.now(), data: JSON.parse(body)};
     } catch (error) {
       if (!releases) throw error;
@@ -89,6 +102,7 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
       super();
       this.setMaxListeners(0);
       this.name = name;
+      this.login = url.search;
       this.part = path.join(dir, `${name}.part`);
       this.written = 0;
       this.size = null;
@@ -103,13 +117,9 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
       const type = response.headers["content-type"] || "";
       const size = Number(response.headers["content-length"]);
       if (response.statusCode !== 200 || type.startsWith("text/html") || !(size > 0)) {
-        const headers = {};
-        for (const name of ["content-type", "retry-after"]) {
-          if (response.headers[name]) headers[name] = response.headers[name];
-        }
         // A 200 without a size cannot be checked for completeness, and is not an archive.
         const status = response.statusCode === 200 && !type.startsWith("text/html") ? 502 : response.statusCode;
-        return {status, headers, body: await readBody(response)};
+        return {status, headers: keep(response), body: await readBody(response)};
       }
       this.size = size;
       this.file = await fs.promises.open(this.part, "w+");
@@ -120,7 +130,7 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
 
     async save(url, response) {
       try {
-        for (let resumes = 0; ; resumes++) {
+        for (let resumes = 0; ;) {
           let reason = "connection closed early";
           try {
             for await (const chunk of response) {
@@ -137,15 +147,26 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
           }
           if (this.written === this.size) break;
           if (this.written > this.size) throw new Error("got more than the announced size");
-          if (resumes >= RESUMES) throw new Error(`${reason}, gave up after ${RESUMES} resumes`);
-          log(`${this.name}: ${reason} at ${this.written} of ${this.size} bytes, resuming`);
-          await sleep(resumeDelay);
-          response = await ask(url, {headers: {Range: `bytes=${this.written}-`}});
-          if (response.headers["content-range"] !== `bytes ${this.written}-${this.size - 1}/${this.size}`) {
+          // The connection may stay down for a while: wait 2, 4, 8, 16 and 32 seconds.
+          for (response = null; !response; resumes++) {
+            if (resumes >= RESUMES) throw new Error(`${reason}, gave up after ${RESUMES} resumes`);
+            log(`${this.name}: ${reason} at ${this.written} of ${this.size} bytes, resuming`);
+            await sleep(resumeDelay * 2 ** resumes);
+            try {
+              response = await ask(url, {headers: {Range: `bytes=${this.written}-`}});
+            } catch (error) {
+              reason = error.message;
+              continue;
+            }
+            if (response.headers["content-range"] === `bytes ${this.written}-${this.size - 1}/${this.size}`) continue;
             response.destroy();
-            throw new Error(`could not resume (HTTP ${response.statusCode})`);
+            reason = `HTTP ${response.statusCode}`;
+            if (response.statusCode < 500) throw new Error(`could not resume (${reason})`);
+            response = null;
           }
         }
+        // On disk before it gets its name, or a crash could leave a damaged file that is trusted.
+        await this.file.sync();
         await fs.promises.rename(this.part, path.join(dir, this.name));
         log(`${this.name}: saved, ${this.size} bytes`);
       } catch (error) {
@@ -222,34 +243,39 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
     if (!exact || !EXACT_VERSION.test(exact)) { await passOn(request, response, url); return; }
     const name = `${exact}_${build}_${distro}`;
     const file = path.join(dir, name);
-    let job = active.get(name);
-    if (!job && fs.existsSync(file)) {
-      log(`${name}: from the cache`);
-      await send(request, response, fs.statSync(file).size,
-        (start, end) => fs.createReadStream(file, {start, end: end - 1}));
-      return;
-    }
-    if (!job) {
-      log(`${name}: asking factorio.com`);
-      job = new Download(name, new URL(`/get-download/${exact}/${build}/${distro}${url.search}`, "https://www.factorio.com"));
-      active.set(name, job);
-    }
-    let refused;
-    try {
-      refused = await job.started;
-    } catch (error) {
-      active.delete(name);
-      throw error;
-    }
-    if (refused) {
+    for (;;) {
+      let job = active.get(name);
+      if (!job && fs.existsSync(file)) {
+        log(`${name}: from the cache`);
+        await send(request, response, fs.statSync(file).size,
+          (start, end) => fs.createReadStream(file, {start, end: end - 1}));
+        return;
+      }
+      if (!job) {
+        log(`${name}: asking factorio.com`);
+        job = new Download(name, new URL(`/get-download/${exact}/${build}/${distro}${url.search}`, "https://www.factorio.com"));
+        active.set(name, job);
+      }
+      let refused;
+      try {
+        refused = await job.started;
+      } catch (error) {
+        if (active.get(name) === job) active.delete(name);
+        throw error;
+      }
+      if (!refused) {
+        await send(request, response, job.size, (start, end) => { job.users++; return job.read(start, end); });
+        return;
+      }
       if (active.get(name) === job) {
         active.delete(name);
         log(`${name}: factorio.com answered HTTP ${refused.status}${refused.status === 200 ? " with a web page" : ""}, not kept`);
       }
+      // Another client's login was refused, this client's may be right.
+      if ([200, 401, 403].includes(refused.status) && job.login !== url.search) continue;
       response.writeHead(refused.status, refused.headers).end(refused.body);
       return;
     }
-    await send(request, response, job.size, (start, end) => { job.users++; return job.read(start, end); });
   }
 
   async function passOn(request, response, url) {
@@ -284,7 +310,8 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
     }
     if (request.method !== "GET" && request.method !== "HEAD") { response.writeHead(405).end(); return; }
     if (url.pathname === "/api/latest-releases") {
-      response.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify(await latestReleases()));
+      const list = JSON.stringify(await latestReleases());
+      response.writeHead(200, {"Content-Type": "application/json"}).end(list);
       return;
     }
     const match = DOWNLOAD.exec(url.pathname);
@@ -296,6 +323,7 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
     handle(request, response).catch(error => {
       if (response.headersSent) { response.destroy(); return; }
       log(`${request.url.split("?")[0]}: ${error.message}`);
+      if (error.answer) { response.writeHead(error.answer.status, error.answer.headers).end(error.answer.body); return; }
       response.writeHead(502, {"Content-Type": "text/plain"}).end(`factorio-cache: ${error.message}\n`);
     });
   };

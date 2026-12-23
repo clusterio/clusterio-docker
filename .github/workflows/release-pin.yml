@@ -110,8 +110,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the notes start at the previous pin: history and tags
 
-      - name: Create GitHub Release from the top CHANGELOG entry
+      - name: Create GitHub Release from the CHANGELOG entries since the previous pin
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -121,11 +123,11 @@ jobs:
             exit 0
           fi
           V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
-          ENTRY=$(awk '/^## /{n++; next} n==1' CHANGELOG.md)
-          [ -n "$V" ] && [ -n "$ENTRY" ] || { echo "::error::Could not read CLUSTERIO_VERSION or the top CHANGELOG.md entry."; exit 1; }
+          [ -n "$V" ] || { echo "::error::Could not read CLUSTERIO_VERSION from Dockerfile.host."; exit 1; }
+          bash .github/scripts/release-notes.sh "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > changes.md
           {
-            echo "Images: \`${REGISTRY}/${CONTROLLER_IMAGE}:${TAG}\` and \`${REGISTRY}/${HOST_IMAGE}:${TAG}\` — immutable pin on Clusterio **${V}**. Upstream notes: https://github.com/clusterio/clusterio/releases/tag/v${V}. Change notice (top entry of \`CHANGELOG.md\`):"
+            echo "Images: \`${REGISTRY}/${CONTROLLER_IMAGE}:${TAG}\` and \`${REGISTRY}/${HOST_IMAGE}:${TAG}\` — immutable pin on Clusterio **${V}**. Upstream notes: https://github.com/clusterio/clusterio/releases/tag/v${V}."
             echo
-            printf '%s\n' "$ENTRY"
+            cat changes.md
           } > release-notes.md
           gh release create "$TAG" --verify-tag --title "$TAG — Clusterio $V" --notes-file release-notes.md

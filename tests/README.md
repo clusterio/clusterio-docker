@@ -7,6 +7,7 @@ bash tests/seed-instances-order.test.sh
 bash tests/seed-mod-versions.test.sh
 bash tests/regenerate-export-guard.test.sh
 bash tests/pin-main-images.test.sh
+bash tests/release-notes.test.sh
 node --test tests/*.test.cjs
 ```
 
@@ -18,6 +19,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |
+| `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
 | `host-config.test.cjs` | `scripts/configure-host.cjs` | Which token, id, name and paths a host is configured with |

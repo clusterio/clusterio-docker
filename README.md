@@ -59,7 +59,7 @@ for reproducibility:
 
 | Tag | Meaning | Mutability |
 |-----|---------|------------|
-| `:2.1.2.r1` | Clusterio version **+** docker revision | **immutable pin — pin this** |
+| `:2.1.2.rN` | Clusterio version **+** docker revision | **immutable pin — pin the newest one in [Releases](https://github.com/clusterio/clusterio-docker/releases)** |
 | `:2.1.2` | bundled Clusterio version (`main` builds) | moves as the docker layer rebuilds |
 | `:latest` | newest `main` build | moves |
 | `:main` | newest `main` build (alias of `:latest`) | moves |
@@ -764,6 +764,19 @@ Check logs for errors:
 ```bash
 docker logs clusterio-controller
 docker logs clusterio-host-1
+```
+
+### Instances fail to start after a host was killed while downloading Factorio
+
+Clusterio takes a Factorio version as installed once `data/changelog.txt` is in its folder, so
+a host killed while the download was being unpacked can leave an incomplete version that is
+not downloaded again. `/opt/factorio` is a volume, so recreating the container keeps it. The
+host log shows `Factorio server unexpectedly shut down` for every instance on that version.
+Stop those instances, delete the version's folder and start them again; Clusterio downloads it
+anew. Saves are not in that folder.
+
+```bash
+docker exec clusterio-host-1 rm -rf /opt/factorio/<version>
 ```
 
 ### RCON answers but plugins seem frozen

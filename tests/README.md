@@ -22,7 +22,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
-| `download-client.test.cjs` | `scripts/download-client.sh` | What a game client download does on each answer of a local HTTP server: what is resumed, how long it waits before the next request, and what is sent only once |
+| `download-client.test.cjs` | `scripts/download-client.sh` | What a game client download does on each answer of a local HTTP server: what is resumed, how long it waits before the next request, and what is sent only once. What is left after unpacking, also from a damaged archive or when the host is stopped |
 | `factorio-cache.test.cjs` | `tools/factorio-cache/server.cjs` | What the local download cache asks factorio.com for, what it keeps, and what a client gets while a file arrives, after a failure and from the cache |
 | `host-config.test.cjs` | `scripts/configure-host.cjs` | Which token, id, name and paths a host is configured with |
 | `host-token.test.cjs` | `scripts/host-token.cjs` | The host id a token names |

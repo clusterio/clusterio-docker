@@ -148,7 +148,7 @@ clusterio-docker/
    ├── no answer, or 5xx/429 → "Waiting for the controller to answer before starting the host...", keep waiting
    ├── any other answer (a controller older than Clusterio 2.1 answers 404) → step 9
    └── check could not run → exit 1
-   (SIGTERM during steps 6–8 → "Stopped before the host started", exit 143)
+   (SIGTERM during the client download in step 4 or during steps 6–8 → "Stopped before the host started", exit 143)
 9. Start the boot-race guard in background, start host (exec)
 ```
 

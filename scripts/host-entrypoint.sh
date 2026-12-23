@@ -90,10 +90,7 @@ if ! client_in_image && ! client_in_volume \
   download_client_archive "$archive" <<EOF
 url = "https://factorio.com/get-download/${FACTORIO_CLIENT_TAG}/${FACTORIO_CLIENT_BUILD}/linux64?username=${FACTORIO_USERNAME}&token=${FACTORIO_TOKEN}"
 EOF
-  mkdir -p "$FACTORIO_CLIENT_VOLUME_DIR"
-  tar -xJf "$archive" -C "$FACTORIO_CLIENT_VOLUME_DIR" --strip-components=1
-  rm "$archive"
-  chown -R clusterio:clusterio "$FACTORIO_CLIENT_VOLUME_DIR"
+  install_client_archive "$archive" "$FACTORIO_CLIENT_VOLUME_DIR" clusterio:clusterio
   echo "Factorio game client installed to $FACTORIO_CLIENT_VOLUME_DIR"
 fi
 

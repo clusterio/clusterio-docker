@@ -97,8 +97,8 @@ jobs:
           cat pinned.txt
           cat pinned.txt >> "$GITHUB_STEP_SUMMARY"
 
-  # Once `pin` has tagged the images, publish the GitHub Release with the top CHANGELOG.md
-  # entry as its notes. A separate job so `pin` keeps read-only contents access. An existing
+  # Once `pin` has tagged the images, publish the GitHub Release with the CHANGELOG.md
+  # entries since the previous pin as its notes. A separate job so `pin` keeps read-only contents access. An existing
   # release (a re-run, or one created by hand) is left unchanged.
   release:
     needs: pin

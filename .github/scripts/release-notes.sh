@@ -23,6 +23,12 @@ NOW=$(cat CHANGELOG.md)
 TOTAL=$(count <<< "$NOW")
 [ "$TOTAL" -gt 0 ] || { echo "::error::CHANGELOG.md has no '## ' entry." >&2; exit 1; }
 
+# Without the history the previous pin is not found, which looks the same as having none.
+if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+  echo "::error::release-notes.sh needs the full history and tags, this is a shallow checkout." >&2
+  exit 1
+fi
+
 if PREVIOUS=$(git describe --tags --abbrev=0 --match '*.r[0-9]*' --exclude "$TAG" HEAD 2>/dev/null); then
   BEFORE=$(git show "$PREVIOUS:CHANGELOG.md")
   LAST=$(sections 1 1 <<< "$BEFORE")

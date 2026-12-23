@@ -115,11 +115,12 @@ Export-data generates item icons, recipe data, and spritesheets for the web UI.
 ### Discord Chat Relay
 
 [Chat Relay](https://github.com/PHIDIAS0303/chat_relay) is off by default.
-With the supplied Compose file and release images (2.1.2.r2 or later), uncomment
-this line in `.env` to install it on the controller and every host.
+With the supplied Compose file and release images (2.1.2.r2 or later), set this line in
+`.env` to install it on the controller and every host. Take the version from
+[npm](https://www.npmjs.com/package/@phidias0303/chat_relay).
 
 ```dotenv
-CLUSTERIO_NPM_PLUGINS=@phidias0303/chat_relay@2.2.1
+CLUSTERIO_NPM_PLUGINS=@phidias0303/chat_relay@<version>
 ```
 
 If you already list plugins, append the package to the same line with a comma.

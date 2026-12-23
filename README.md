@@ -577,6 +577,9 @@ default `docker-compose.yml`, one line in `.env` reaches all of them:
 CLUSTERIO_NPM_PLUGINS=<plugin>@<version>,<other-plugin>@<version>
 ```
 
+For example, [Discord Chat Relay](docs/consumer-integration.md#discord-chat-relay) relays chat
+between Factorio and a Discord channel.
+
 - Each entry is an npm package name, optionally with `@version`, separated by commas or
   spaces. Pin the version, so the controller and the hosts install the same one.
 - The plugins and their dependencies are installed when the container starts, before

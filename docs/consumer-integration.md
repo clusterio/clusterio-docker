@@ -112,6 +112,33 @@ Export-data generates item icons, recipe data, and spritesheets for the web UI.
 
 ## External Plugins
 
+### Discord Chat Relay
+
+[Chat Relay](https://github.com/PHIDIAS0303/chat_relay) is off by default.
+With the supplied Compose file and release images (2.1.2.r2 or later), uncomment
+this line in `.env` to install it on the controller and every host.
+
+```dotenv
+CLUSTERIO_NPM_PLUGINS=@phidias0303/chat_relay@2.2.1
+```
+
+If you already list plugins, append the package to the same line with a comma.
+Use one version across the cluster.
+
+Run `docker compose up -d` during a maintenance window. Recreating hosts interrupts
+running games. Until a bot token is saved, the controller logs
+`[Chat Relay] Discord bot token not configured.` and nothing is relayed.
+In the web UI, open **Chat Relay**, paste the token under **Discord bot** and save, then
+choose a server and channel and save. Keep the bot token out of the shared `.env`.
+[Discord bot](https://github.com/PHIDIAS0303/chat_relay/blob/main/docs/discord-bot.md)
+covers creating the bot and the permissions it needs.
+
+To disable the plugin, remove only its entry and run `docker compose up -d` again.
+To clear the saved token too, use **Manage bot → Remove token** and save before disabling
+the plugin.
+
+### Other external plugins
+
 A plugin published on npm needs no mount: name it in `CLUSTERIO_NPM_PLUGINS` on the controller
 and every host (`<plugin>@<version>,<other-plugin>@<version>`). It is installed at container
 start with its dependencies; a container that cannot install it, or whose `@clusterio/*`

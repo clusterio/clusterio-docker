@@ -61,10 +61,17 @@ git tag 2.0.0.r1
 notes 2.0.0.r1 || fail "refused"
 has "[a](https://git.test/o/r/blob/2.0.0.r1/README.md#x-y) [b](https://git.test/o/r/blob/2.0.0.r1/docs/b.md) [c](https://c.test/c.md) [d](#e)"
 
-echo "7: entries were removed since the previous pin: refused"
-commit "2026-01-01|first"
+echo "7: old entries were removed: no new entry is lost"
+commit "2026-01-09|ninth" "2026-01-08|eighth" "2026-01-07|seventh" \
+  "2026-01-06|[a](README.md#x-y) [b](docs/b.md) [c](https://c.test/c.md) [d](#e)" "2026-01-05|same day, and more"
 git tag 2.0.0.r2
-if notes 2.0.0.r2; then fail "a shorter changelog was accepted"; fi
-grep -q "fewer entries than at 2.0.0.r1" err || fail "the error does not say why"
+notes 2.0.0.r2 || fail "refused"
+[ "$(grep '^- ' out | tr -d '\n')" = "- ninth- eighth- seventh" ] || fail "wrong entries or order"
+
+echo "8: the previous pin's top entry is gone and entries were removed: refused"
+commit "2026-01-01|first"
+git tag 2.0.0.r3
+if notes 2.0.0.r3; then fail "a changelog without a known starting point was accepted"; fi
+grep -q "fewer entries than at 2.0.0.r2" err || fail "the error does not say why"
 
 echo "PASS: release-notes"

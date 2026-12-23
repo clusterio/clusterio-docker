@@ -39,6 +39,13 @@ the `factorio-client` volume (one-time). Details that matter:
 - `FACTORIO_CLIENT_TAG` — `stable` (default) or a specific version.
 - The token is passed to curl via a **stdin config** (`-K -`), so it never appears in the
   process list.
+- A dropped connection is resumed after 5 seconds. When factorio.com refuses the download, the
+  host does not exit; it waits and asks again. A rate limit (HTTP 429) or server error is
+  asked again after 60 seconds, then twice as long each time, up to 15 minutes. Any other
+  refusal, such as 403 for a wrong login, is logged as an `ERROR` naming the settings to check
+  and asked again every 15 minutes: correct `.env` and run `docker compose up -d`. The host
+  does not connect to the controller while it waits. `SKIP_CLIENT=true` starts it without the
+  client.
 - Create the volume once before first use: `docker volume create factorio-client`.
 
 The build-time alternative (`INSTALL_FACTORIO_CLIENT=true` in the dev overlay / `Dockerfile.host`)

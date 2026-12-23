@@ -11,6 +11,15 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-23
+
+- **A host no longer hammers factorio.com when its game client download is refused.** Host
+  image, only hosts that download the client (`FACTORIO_USERNAME` and `FACTORIO_TOKEN` set, no
+  client yet). It asked again every 5 seconds and exited after 30 tries, and a restart policy
+  began again. Now it stays up and waits between requests: from 60 seconds up to 15 minutes
+  for a rate limit or server error, 15 minutes for a wrong login or an unknown version, with
+  an `ERROR` naming the settings to check. A dropped connection still resumes after 5 seconds.
+
 ## 2026-12-22
 
 - **Security update: the images run Node.js 24.24.0 (was 24.22.3).** Both images. Node's

@@ -247,6 +247,7 @@ RUN mkdir -p /etc/clusterio/pre-start.d /clusterio/logs /clusterio/mods /cluster
     && chown clusterio:clusterio /clusterio/logs /clusterio/mods /clusterio/static
 COPY --chmod=755 scripts/stream-logs.sh /scripts/stream-logs.sh
 COPY --chmod=755 scripts/install-plugins.sh /scripts/install-plugins.sh
+COPY --chmod=755 scripts/download-client.sh /scripts/download-client.sh
 COPY --chmod=755 scripts/host-entrypoint.sh /host-entrypoint.sh
 
 # Honest readiness (#20): process up AND connected to the controller — the

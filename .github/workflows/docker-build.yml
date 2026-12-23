@@ -87,6 +87,10 @@ jobs:
       - name: Revision pin — release notes since the previous pin
         run: bash tests/release-notes.test.sh
 
+      # Stubbed, no download. No CI run is refused by factorio.com on purpose.
+      - name: Game client download — refusals are waited out
+        run: bash tests/download-client.test.sh
+
       - name: Resolve Clusterio version for release image tag
         id: clusterio_version
         run: echo "version=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)" >> "$GITHUB_OUTPUT"

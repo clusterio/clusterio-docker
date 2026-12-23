@@ -69,9 +69,14 @@ if [ -d "$SEED_MODS_DIR" ]; then
   fi
 fi
 
+# Bash as PID 1 ignores SIGTERM unless it has a handler, and the waits below can last
+# minutes: without this, `docker stop` would sit out its whole grace period.
+trap 'echo "Stopped before the host started"; exit 143' TERM INT
+
 # Runtime Factorio client download.
 # If FACTORIO_USERNAME + FACTORIO_TOKEN are set and the client is not already installed,
 # download it now. The client is stored in a persistent volume so it survives `down -v`.
+source /scripts/download-client.sh
 FACTORIO_CLIENT_HOME="${FACTORIO_CLIENT_HOME:-/opt/factorio-client}"
 FACTORIO_CLIENT_VOLUME_DIR="${FACTORIO_CLIENT_VOLUME_DIR:-/opt/factorio-client}"
 
@@ -86,29 +91,7 @@ if ! client_in_image && ! client_in_volume \
   FACTORIO_CLIENT_TAG="${FACTORIO_CLIENT_TAG:-stable}"
   echo "Downloading Factorio game client (build=${FACTORIO_CLIENT_BUILD}, tag=${FACTORIO_CLIENT_TAG})..."
   archive="/tmp/factorio-client.tar.xz"
-  # Pass the credentialed URL via curl's config on stdin (-K -) so the Factorio
-  # token does not appear in the process list / proc args during the download.
-  # Explicit resume loop instead of curl --retry: --retry restarts a broken
-  # transfer from byte 0, which can never finish a multi-GB download over a
-  # link that keeps dropping mid-transfer; -C - resumes from the partial file.
-  # curl exit 33 = server refused the range request: discard the partial so the
-  # next attempt starts clean instead of failing 33 forever.
-  attempt=0
-  while :; do
-    rc=0
-    curl -fL -C - -o "$archive" -K - <<EOF || rc=$?
-url = "https://factorio.com/get-download/${FACTORIO_CLIENT_TAG}/${FACTORIO_CLIENT_BUILD}/linux64?username=${FACTORIO_USERNAME}&token=${FACTORIO_TOKEN}"
-EOF
-    if [ "$rc" -eq 0 ]; then break; fi
-    attempt=$((attempt + 1))
-    if [ "$attempt" -ge 30 ]; then
-      echo "ERROR: game client download failed after ${attempt} resume attempts (last curl exit ${rc})" >&2
-      exit 1
-    fi
-    if [ "$rc" -eq 33 ]; then rm -f "$archive"; fi
-    echo "Game client download interrupted (curl exit ${rc}, attempt ${attempt}/30) — resuming..."
-    sleep 5
-  done
+  download_client "$archive"
   mkdir -p "$FACTORIO_CLIENT_VOLUME_DIR"
   tar -xJf "$archive" -C "$FACTORIO_CLIENT_VOLUME_DIR" --strip-components=1
   rm "$archive"
@@ -289,10 +272,6 @@ get_token() {
     
     return 1
 }
-
-# Bash as PID 1 ignores SIGTERM unless it has a handler, and the waits below can last
-# minutes: without this, `docker stop` would sit out its whole grace period.
-trap 'echo "Stopped before the host started"; exit 143' TERM INT
 
 # Wait only for first-boot credentials. Existing configuration is reconciled,
 # never deleted when credentials rotate or a native command fails.

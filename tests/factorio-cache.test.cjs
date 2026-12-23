@@ -268,6 +268,13 @@ test("stable and latest are looked up in the version list, once", async t => {
   assert.equal(count("/api/"), 1);
 });
 
+test("simultaneous requests share one look at the version list", async t => {
+  const {base, count} = await setup(t, {versions: response => setTimeout(() => response.end(JSON.stringify(releases)), 50)});
+  const results = await Promise.all([1, 2, 3].map(() => get(`${base}/get-download/stable/headless/linux64`)));
+  for (const {data} of results) assert.ok(data.equals(archive));
+  assert.equal(count("/api/"), 1);
+});
+
 test("an unknown version or path is passed on", async t => {
   const {base, asked} = await setup(t);
   const unknown = await fetch(`${base}/get-download/nonsense/headless/linux64`, {redirect: "manual"});

@@ -13,6 +13,18 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-23
 
+- **A game client that was not completely unpacked is no longer used.** Host image, only for a
+  host that downloads the game client. A container stopped while unpacking left a broken client
+  in the volume, and every later start used it. The client is now unpacked next to its place
+  and moved there when it is complete. A client left broken by an earlier image is not
+  detected: remove the files in its `/opt/factorio-client` volume to download it again.
+- **A damaged game client archive is downloaded again.** It used to be kept, and the host
+  failed on every start until the container was recreated. A complete archive that can't be
+  unpacked, for example on a full disk, is kept. In both cases the container logs an `ERROR`
+  and exits after an hour; restart it to try again at once.
+
+## 2026-12-23
+
 - **A game client download that factorio.com refuses is no longer repeated every few
   seconds.** Host image, only for a host that downloads the game client
   (`FACTORIO_USERNAME` + `FACTORIO_TOKEN`). Every failure used to be retried after 5 seconds,

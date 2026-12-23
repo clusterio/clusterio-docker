@@ -1,9 +1,10 @@
 // scripts/download-client.sh against a local HTTP server that answers like factorio.com can:
-// what is resumed, what is retried and after how long, and what stops the download.
+// what is resumed, what is retried and after how long, and what stops the download. Then what
+// is left when the archive is unpacked, damaged, or the host is stopped halfway.
 // `sleep` is replaced by a function that records the seconds, so no test waits.
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
+const {execFileSync, spawn, spawnSync} = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
@@ -186,4 +187,75 @@ test("docker stop ends a wait at once", {skip}, async t => {
     assert.match(result.output, /Stopped before the host started/);
     assert.equal(result.ranges.length, 1);
   }
+});
+
+// Unpacks a client archive into `dir`/client. `tamper` changes the archive, `before` the target.
+function install(t, {before = {}, tamper, setup = ""} = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "install-client-"));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const write = (root, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), {recursive: true});
+      fs.writeFileSync(path.join(root, name), text);
+    }
+  };
+  write(path.join(dir, "factorio"), {"bin/x64/factorio": "new", "data/base/info.json": "new", "config-path.cfg": "new"});
+  const file = path.join(dir, "archive");
+  execFileSync("tar", ["-cJf", file, "-C", dir, "factorio"]);
+  if (tamper) fs.writeFileSync(file, tamper(fs.readFileSync(file)));
+  const target = path.join(dir, "client");
+  write(target, before);
+  const result = spawnSync("bash", ["-c", `set -eo pipefail
+source "$1"
+sleep() { echo "$1" >> "$SLEEPS"; }
+${setup}
+install_client_archive "$2" "$3" "$(id -u):$(id -g)"
+echo "install returned"`, "bash", script, file, target], {encoding: "utf8", env: {...process.env, SLEEPS: path.join(dir, "sleeps")}});
+  const read = name => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), "utf8") : null);
+  return {
+    code: result.status, output: result.stdout + result.stderr, sleeps: read("sleeps"), archive: fs.existsSync(file),
+    binary: read("client/bin/x64/factorio"), data: read("client/data/base/info.json"),
+    files: fs.existsSync(target) ? fs.readdirSync(target).sort() : [], read,
+  };
+}
+
+test("unpacks the client over what a stopped host left, and keeps other files", {skip}, t => {
+  const result = install(t, {before: {
+    ".unpacking/bin/x64/factorio": "half", "data/base/info.json": "old", "data/stale": "old", "saves/a.zip": "save",
+  }});
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(result.files, ["bin", "config-path.cfg", "data", "saves"]);
+  assert.equal(result.binary, "new");
+  assert.equal(result.data, "new");
+  assert.equal(result.read("client/data/stale"), null);
+  assert.equal(result.archive, false);
+});
+
+test("a host stopped at any step has no client that counts as installed", {skip}, t => {
+  for (const setup of ["tar() { command tar \"$@\"; kill -TERM $$; sleep 0; }", "chown() { kill -KILL $$; }",
+    "mv() { case \"$1\" in */bin) kill -KILL $$;; *) command mv \"$@\";; esac; }"]) {
+    const result = install(t, {setup});
+    assert.notEqual(result.code, 0);
+    assert.doesNotMatch(result.output, /install returned/);
+    assert.equal(result.binary, null, setup);
+    assert.ok(result.archive, "the archive is kept for the next start");
+  }
+});
+
+test("a damaged archive is removed, and the container waits an hour before it exits", {skip}, t => {
+  const result = install(t, {tamper: data => { data[data.length >> 1] ^= 0xff; return data; }});
+  assert.equal(result.code, 1);
+  assert.match(result.output, /ERROR: the game client archive is damaged and was removed/);
+  assert.equal(result.archive, false);
+  assert.deepEqual(result.files, []);
+  assert.equal(result.sleeps, "3600\n");
+});
+
+test("an intact archive that cannot be unpacked is kept", {skip}, t => {
+  const result = install(t, {setup: "tar() { return 2; }"});
+  assert.equal(result.code, 1);
+  assert.match(result.output, /ERROR: .*could not be unpacked .* check the free disk space/);
+  assert.ok(result.archive);
+  assert.deepEqual(result.files, []);
+  assert.equal(result.sleeps, "3600\n");
 });

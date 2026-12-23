@@ -24,6 +24,7 @@ const RESUMES = 5;
 function createCache({dir, lookup, rewrite = url => url, log = console.log, resumeDelay = 2000}) {
   const active = new Map();
   let releases = null;
+  let releasesLookup = null;
   let failure = null;
 
   fs.mkdirSync(dir, {recursive: true});
@@ -72,6 +73,11 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
 
   async function latestReleases() {
     if (releases && Date.now() - releases.time < RELEASES_MAX_AGE) return releases.data;
+    releasesLookup ??= fetchReleases().finally(() => { releasesLookup = null; });   // Shared by all who ask meanwhile
+    return releasesLookup;
+  }
+
+  async function fetchReleases() {
     try {
       const response = await ask(new URL(RELEASES_URL));
       const body = await readBody(response);
@@ -95,8 +101,8 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
     return channel && (await latestReleases())[channel]?.[build];
   }
 
-  // Fetches one file. Emits "started" once the size is known and "progress" as it is written,
-  // so requests are answered while it is still arriving.
+  // Fetches one file. `started` resolves once the size is known and "progress" is emitted as it
+  // is written, so requests are answered while it is still arriving.
   class Download extends EventEmitter {
     constructor(name, url) {
       super();

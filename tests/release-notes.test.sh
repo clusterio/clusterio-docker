@@ -74,4 +74,9 @@ git tag 2.0.0.r3
 if notes 2.0.0.r3; then fail "a changelog without a known starting point was accepted"; fi
 grep -q "fewer entries than at 2.0.0.r2" err || fail "the error does not say why"
 
+echo "9: a shallow checkout is refused, not taken for one without an earlier pin"
+git clone -q --depth 1 --branch 2.0.0.r2 "file://$PWD" shallow 2>/dev/null
+(cd shallow; if notes 2.0.0.r2; then fail "a shallow checkout was accepted"; fi
+  grep -q "shallow checkout" err || fail "the error does not say why")
+
 echo "PASS: release-notes"

@@ -782,6 +782,48 @@ anew. Saves are not in that folder.
 docker exec clusterio-host-1 rm -rf /opt/factorio/<version>
 ```
 
+### Public game listed but unreachable: "conflicting address" in the log
+
+Factorio asks its own servers which public address and UDP port a game has. When they see
+different ports for the same game, the instance log shows this, and the public listing can
+point to a port nobody can reach:
+
+```text
+Received own address message reply with conflicting address (got …, expected …)
+Determining own address has failed. Best guess: …
+```
+
+Something between the container and the internet is rewriting the outgoing port. To find out
+where, run `tools/check-udp-ports.cjs` first on the machine itself, then in the host container,
+from the repository root and with a UDP port that is free in both:
+
+```bash
+node tools/check-udp-ports.cjs 34382
+docker exec -i clusterio-host-1 node - 34382 < tools/check-udp-ports.cjs
+```
+
+In PowerShell the second command is:
+
+```powershell
+Get-Content -Raw tools/check-udp-ports.cjs | docker exec -i clusterio-host-1 node - 34382
+```
+
+The tool sends one STUN request from a single UDP socket to each of three public servers
+(Google and Cloudflare) and prints the port each one saw. Exit code 0 means the port was the
+same everywhere, 1 that it changed, 2 that a server did not answer.
+
+- **Changes only in the container:** Docker rewrites it. Docker Desktop on Windows does this
+  even with matching published ports or host networking; publishing a port covers incoming
+  traffic only. For a public listing, run the host where the tool reports a stable port from
+  inside the container, for example Docker on a native Linux machine.
+- **Changes on the machine too:** the router or the provider rewrites it.
+- **Stays the same in both:** check the incoming path. The game port in the instance log has
+  to match the published port (`docker port clusterio-host-1`) and the router's forwarding
+  rule. The tool does not test incoming traffic; have someone connect from outside.
+
+A game that needs no public listing can set `"visibility": { "public": false }` under
+`factorio.settings`. That removes it from the list and does not change the ports.
+
 ### RCON answers but plugins seem frozen
 
 A headless server with Factorio's default `auto_pause: true` **pauses at 0 connected players**

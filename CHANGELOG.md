@@ -4,17 +4,27 @@ Every push that changes image-affecting files (`Dockerfile.*`, `scripts/`,
 `docker-compose*.yml`, `.github/workflows/`) must add an entry here; CI's changelog gate
 fails the build otherwise. Newest first.
 
-The top entry is published to each build's run summary and, on a tag build, as the GitHub
-Release notes. Images carry `/clusterio/BUILD_INFO` (`gitSha`), so a running container
-traces back to its notice.
+The top entry is published to each build's run summary. The GitHub Release of a revision
+pin lists every entry added since the previous pin. Images carry `/clusterio/BUILD_INFO`
+(`gitSha`), so a running container traces back to its notice.
 
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-22
+
+- **The GitHub Release of a revision pin lists every change since the previous pin.** It
+  listed the top entry of this file only. Images are unchanged.
+- **Docs.** The README says how to recover a host that was killed while unpacking a Factorio
+  download: the volume added on 2026-12-08 keeps the incomplete version. Examples no longer
+  name `2.1.2.r1` as the pin to use; take the newest from the
+  [Releases](https://github.com/clusterio/clusterio-docker/releases).
+
 ## 2026-12-18
 
-- **Mounted npm dependencies.** Before installing `CLUSTERIO_NPM_PLUGINS`, controllers
-  and hosts now stop and list mounts inside `/clusterio/node_modules/` that can cause
+- **Check before upgrading if you set `CLUSTERIO_NPM_PLUGINS`: mounted npm dependencies stop
+  the container.** Before installing those plugins, controllers and hosts now stop and list
+  mounts inside `/clusterio/node_modules/` that can cause
   `EBUSY` during package renames. [Remove those mappings and recreate the affected
   containers](README.md#migrating-manual-plugin-mounts). Keep local forks under
   `/clusterio/external_plugins`.

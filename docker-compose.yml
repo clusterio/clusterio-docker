@@ -6,7 +6,8 @@
 # overlay:  docker compose -f docker-compose.yml -f docker-compose.dev.yml build
 #
 # Pin a specific image build by setting CLUSTERIO_IMAGE_TAG in .env — for
-# production prefer the immutable revision pin (e.g. 2.1.2.r1); the
+# production prefer the newest immutable revision pin (2.1.2.r<N>, listed at
+# https://github.com/clusterio/clusterio-docker/releases); the
 # moving tags (:latest, :2.1.2) are rebuilt in place.
 #
 # To add more hosts:

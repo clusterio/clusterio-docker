@@ -30,7 +30,8 @@ image: ghcr.io/clusterio/clusterio-docker-host:latest
 > name when you move to `:2.0.3.r2` or later.
 
 > **Migrating off `:1` / `:1.x` / `:1.x.y` tags:** those tags receive **no** updates.
-> Re-pin to `:<version>.rN` (e.g. `:2.1.2.r1`).
+> Re-pin to `:<version>.rN`, the newest one in
+> [Releases](https://github.com/clusterio/clusterio-docker/releases).
 
 > **Migrating off `:2.0.0-alpha.27-r1` .. `-r4` (hyphen scheme):** these tags receive no
 > updates, and no `-rN` (hyphen) tags are cut. Re-pin to a `.rN` (dot) tag.
@@ -331,7 +332,7 @@ migration step. Details in `CHANGELOG.md` (the Clusterio `2.1.2` entry). Check t
   [plugin-development.md](plugin-development.md) for the other API changes.
 - **Log directories.** The `.*-audit.json` files are no longer used and can be deleted.
 
-Coming from `2.0.3`: follow the next section and pin `2.1.2.r1` directly.
+Coming from `2.0.3`: follow the next section and pin the newest `2.1.2.rN` directly.
 
 ## Upgrading from 2.0.3
 
@@ -370,7 +371,7 @@ run on the controller's machine. Steps, in order:
    `--output json` instead of tables. Replace any use of `host generate-token`,
    `host revoke-token`, `host create-config` or `bootstrap generate-host-token`: they are
    removed.
-5. **Upgrade the controller and every host together**: pin both images to `:2.1.2.r1`, then
+5. **Upgrade the controller and every host together**: pin both images to the newest `:2.1.2.rN`, then
    recreate the cluster (`docker compose up -d`). Let the controller stop gracefully (it saves
    its database on a graceful stop).
 6. **Check the result.** `ctl host list` shows every host connected. Hosts that had

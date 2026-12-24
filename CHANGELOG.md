@@ -13,6 +13,13 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **A first start of the controller that failed can be repeated.** Controller image. When
+  `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
+  later start failed with "no users loaded", also after the name was set. Now the setup is done
+  again until it is complete.
+  - A data volume that is stuck like this is repaired by the next start with
+    `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
+  - The repair does not touch files that are already in the controller's database.
 - **Hosts no longer restart instances that are running normally.** Host image. After a restart
   of a host, its "boot-race guard" stopped and started auto-start instances again, which
   disconnected players who had already joined. Clusterio starts those instances only after the

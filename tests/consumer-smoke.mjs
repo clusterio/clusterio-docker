@@ -362,11 +362,12 @@ try {
     const seeded=()=>docker("exec",name,"sh","-c","[ -e /clusterio/data/.seed-complete ] && echo yes || echo no");
     await boot("v2.1");
     assert.match(logsOf(name),/ERROR: could not create mod pack 'Own Pack' for Factorio 'v2\.1'.*must match the format/);
+    assert.match(logsOf(name),/ERROR: the default mod pack is not ready/);
     assert.equal(packs().length,0);assert.equal(seeded(),"no","a setup without its mod pack was marked as complete");
     await boot("2.1");
     assert.equal(packs().length,1,"the corrected value did not create the mod pack");
     assert.equal(JSON.parse(controlOn(name,"controller","config","list","--output","json"))["controller.default_mod_pack_id"],packs()[0].id);
-    assert.equal(seeded(),"yes");
+    await until(()=>seeded()==="yes","end of the setup with the corrected value");
     await boot("2.1");
     assert.equal(packs().length,1,"a later start created a second mod pack");
     remove(name);

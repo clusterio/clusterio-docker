@@ -370,18 +370,19 @@ Nothing in the images or the Compose file performs this migration.
 The volume holds the controller's own admin login, `config-control.json`, and the hosts' tokens.
 Only the first start writes the login. Without it the controller runs and logs
 `ERROR: the admin login … is missing`, but issues no host tokens and seeds nothing. Hosts that
-were connected before keep working, because each saved its token. To write the login again, with
-the admin's name in place of `your_username`:
+were connected before keep working, because each saved its token. Run these commands from
+the affected Compose project, using the same project name and Compose files as for startup.
+Replace `your_username` with the existing admin's name. If you use a different
+`CONTROLLER_HTTP_PORT`, use that internal port in the second command.
 
 ```bash
-docker exec --user clusterio clusterio-controller npx clusteriocontroller --config /clusterio/data/config-controller.json bootstrap create-ctl-config your_username --output /clusterio/tokens/config-control.json
-docker exec --user clusterio clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json config set ctl.controller_url http://localhost:8080/
-docker restart clusterio-controller
+docker compose exec -T --user clusterio clusterio-controller npx clusteriocontroller --config /clusterio/data/config-controller.json bootstrap create-ctl-config your_username --output /clusterio/tokens/config-control.json
+docker compose exec -T --user clusterio clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json config set ctl.controller_url http://localhost:8080/
+docker compose restart clusterio-controller
 ```
 
-With another `CONTROLLER_HTTP_PORT`, use that port in the second command. For each host already
-registered, the controller then logs that its token file is missing. That matters only for a
-host that lost its data volume as well; the log line says what to do.
+For each host already registered, the controller then logs that its token file is missing.
+That matters only for a host that lost its data volume as well. The log line says what to do.
 
 ### Reaching the controller from outside
 

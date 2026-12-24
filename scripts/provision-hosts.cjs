@@ -64,7 +64,7 @@ function controllerClient(controlConfig) {
     { encoding: "utf8", timeout: 25000, stdio: ["ignore", "pipe", "ignore"] });
   // Never report a response body or a thrown fetch error verbatim: either may carry a token.
   const request = async (route, options) => {
-    try { return await fetch(new URL(route, url), { ...options, signal: AbortSignal.timeout(15000) }); }
+    try { return await fetch(new URL(route, url), { ...options, redirect: "manual", signal: AbortSignal.timeout(15000) }); }
     catch { throw new Error("the controller did not answer " + route); }
   };
   return {
@@ -109,7 +109,7 @@ function tokenFiles(tokensDir) {
     },
   };
 }
-module.exports = { provision, tokenFiles };
+module.exports = { provision, tokenFiles, controllerClient };
 if (require.main === module) {
   (async () => {
     const [controlConfig, tokensDir, countText] = process.argv.slice(2);

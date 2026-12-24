@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const http = require("node:http");
+const {once} = require("node:events");
+const {controllerClient} = require("../scripts/provision-hosts.cjs");
 const {hostNumber, plan, checkToken} = require("../scripts/configure-host.cjs");
 // A host token as the controller issues it; only the payload's claims matter here.
 const jwt = (id, claim="host") => "x." + Buffer.from(JSON.stringify({aud:"host",[claim]:id})).toString("base64url") + ".y";
@@ -79,6 +82,26 @@ test("empty optional environment values retain the existing fallback behavior", 
   const options=fixture(t);
   options.env={CLUSTERIO_HOST_TOKEN:"",CONTROLLER_URL:"",FACTORIO_PORT_RANGE:"",CLUSTERIO_LOG_RETENTION_DAYS:""};
   assert.deepEqual([...plan(stored,options)],[]);
+});
+
+test("a proxy redirect to a successful login page never accepts a host or forwards pairing requests", async t => {
+  const paths = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url);
+    if (req.url === "/login") res.writeHead(200).end("Login");
+    else res.writeHead(302, {Location: "/login"}).end();
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  await assert.rejects(checkToken({...stored, "host.controller_url":url}), /HTTP 302/);
+  const file = fixture(t).tokenFile;
+  fs.writeFileSync(file, JSON.stringify({"ctl.controller_url":url, "ctl.controller_token":"fixture"}));
+  const client = controllerClient(file);
+  await assert.rejects(client.check(jwt(7)), /status 302/);
+  await assert.rejects(client.pair("clusterio-host-1"), /status 302/);
+  assert.deepEqual(paths, ["/api/host-pairing/check", "/api/host-pairing/check", "/api/host-pairing"]);
 });
 
 test("the token check maps the controller's answer and never waits on a URL that cannot work", async () => {

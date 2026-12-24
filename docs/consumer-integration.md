@@ -296,7 +296,7 @@ After the hooks, the host asks the controller whether it accepts the token
 | Rejected, token from CLUSTERIO_HOST_TOKEN | Exits 1 at once |
 | Rejected, token from a file or saved | Waits for its token file to change, configures again (hooks run again) and rechecks; exits 1 if no new file appears within 300 s, counted in total across reconfigurations |
 | No answer, or a 5xx/429 answer (e.g. a reverse proxy in front of a controller that is down) | Logs `Waiting for the controller to answer before starting the host...` and keeps waiting, without limit |
-| Any other HTTP status | Exits 1 and reports the status. Check the controller URL and reverse proxy. |
+| Any other HTTP status, including a redirect | Exits 1 and reports the status. Set the final controller URL directly and keep the pairing API outside proxy login redirects. |
 | The check cannot run | Exits 1 |
 
 An invalid effective `host.controller_url` (not `http(s)://…`) or host id stops the container

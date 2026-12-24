@@ -138,7 +138,8 @@ async function checkToken(values, request = fetch) {
   let response;
   try {
     response = await request(new URL("api/host-pairing/check", url),
-      { headers: { Authorization: "Bearer " + values["host.controller_token"] }, signal: AbortSignal.timeout(10000) });
+      { headers: { Authorization: "Bearer " + values["host.controller_token"] },
+        redirect: "manual", signal: AbortSignal.timeout(10000) });
   } catch { return "unreachable"; }
   if (response.status >= 500 || response.status === 429) return "unreachable";
   if (response.status === 200) return "accepted";

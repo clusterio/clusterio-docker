@@ -44,8 +44,9 @@ chmod +x "$WORK/bin/gosu" "$WORK/bin/npx"
 run() {
   local call="$1"; shift
   : > "$WORK/calls"
+  [ "${KEEP_BEGUN:-}" = yes ] || rm -f "$WORK/begun"
   rc=0
-  out=$(timeout -k 5 60 env PATH="$WORK/bin:$PATH" CALL_LOG="$WORK/calls" CONTROL_CONFIG=/none \
+  out=$(timeout -k 5 60 env PATH="$WORK/bin:$PATH" CALL_LOG="$WORK/calls" CONTROL_CONFIG=/none MOD_PACK_BEGUN="$WORK/begun" \
     DEFAULT_MOD_PACK="Space Age Mine" DEFAULT_FACTORIO_VERSION=2.1 "$@" \
     bash -c "set -eo pipefail; source '$WORK/lib.sh'; rc=0; $call || rc=\$?; echo \"id=\$MOD_PACK_ID\"; exit \$rc" 2>&1) || rc=$?
   id=$(sed -n 's/^id=//p' <<<"$out")
@@ -90,6 +91,15 @@ check "a list that can't be read creates no second pack" unreadable
 run "resolve_default_mod_pack true" STUB_HANG="mod-pack list" CTL_ACTION_TIMEOUT=1
 hung() { failed_without_pack && says "no answer within 1s"; }
 check "a list that never comes ends at the time limit and creates no second pack" hung
+
+# The controller created the pack, but the answer never came.
+run "resolve_default_mod_pack true" STUB_HANG="mod-pack create" CTL_ACTION_TIMEOUT=1
+KEEP_BEGUN=yes run "resolve_default_mod_pack true" STUB_PACKS="$OWN"
+finished() { ok && [ "$id" = 42 ] && ! created && grep -q "mod-pack edit 42 --enable-mods" <<<"$calls" && [ ! -e "$WORK/begun" ]; }
+check "a pack that an earlier start left without its DLC mods gets them" finished
+KEEP_BEGUN=yes run "resolve_default_mod_pack true" STUB_PACKS="$OWN"
+untouched() { ok && ! grep -q "mod-pack edit" <<<"$calls"; }
+check "once finished, the pack is not changed again" untouched
 
 VERSION_ERR="factorio-version must match the format digit.digit[.digit]"
 run "resolve_default_mod_pack true" DEFAULT_FACTORIO_VERSION=v2.1 STUB_FAIL="mod-pack create" STUB_ERR="$VERSION_ERR"

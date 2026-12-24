@@ -10,6 +10,8 @@
 # gets the same limit as the changes: a pack is created only on its answer.
 CTL_ACTION_TIMEOUT="${CTL_ACTION_TIMEOUT:-60}"
 MOD_PACK_ID=""
+# Holds the name of a pack from before it is created until its DLC mods are enabled.
+MOD_PACK_BEGUN="${MOD_PACK_BEGUN:-/clusterio/data/.mod-pack-begun}"
 
 # mod_pack_ctl <clusterioctl arguments...>
 # Leaves the output in CTL_OUT and, when the call fails, the reason in CTL_REASON.
@@ -48,11 +50,16 @@ resolve_default_mod_pack() {
     echo "ERROR: could not read the controller's list of mod packs" >&2
     return 1
   fi
-  if [ "$lookup_rc" -eq 0 ] || [ "$may_create" != true ]; then
+  if [ "$lookup_rc" -eq 0 ]; then
+    # Created by an earlier start that got no answer or was stopped before the DLC mods.
+    if [ "$(cat "$MOD_PACK_BEGUN" 2>/dev/null)" = "$DEFAULT_MOD_PACK" ]; then enable_dlc_mods; fi
+    return 0
+  elif [ "$may_create" != true ]; then
     return 0
   fi
 
   echo "Mod pack '$DEFAULT_MOD_PACK' not found — creating it (Factorio $DEFAULT_FACTORIO_VERSION)..."
+  echo "$DEFAULT_MOD_PACK" | gosu clusterio tee "$MOD_PACK_BEGUN" >/dev/null
   # Answers {"id":…,"name":…}.
   if ! mod_pack_ctl mod-pack create "$DEFAULT_MOD_PACK" "$DEFAULT_FACTORIO_VERSION" --output json; then
     echo "ERROR: could not create mod pack '$DEFAULT_MOD_PACK' for Factorio '$DEFAULT_FACTORIO_VERSION' (DEFAULT_MOD_PACK, DEFAULT_FACTORIO_VERSION): $CTL_REASON" >&2
@@ -64,7 +71,10 @@ resolve_default_mod_pack() {
     return 1
   fi
   echo "  Created mod pack '$DEFAULT_MOD_PACK' (ID: $MOD_PACK_ID)"
+  enable_dlc_mods
+}
 
+enable_dlc_mods() {
   # Enable DLC mods if the pack name contains "Space Age" (Clusterio creates
   # builtin DLC mods as disabled by default — this enables them explicitly).
   # recycler is included because space-age + quality hard-depend on it in
@@ -76,6 +86,7 @@ resolve_default_mod_pack() {
     mod_pack_ctl mod-pack edit "$MOD_PACK_ID" --enable-mods space-age elevated-rails quality recycler \
       || echo "  WARNING: could not enable the DLC mods, so mod pack '$DEFAULT_MOD_PACK' has none of them: $CTL_REASON" >&2
   fi
+  gosu clusterio rm -f "$MOD_PACK_BEGUN"
 }
 
 # Makes MOD_PACK_ID the pack that instances without one of their own use.

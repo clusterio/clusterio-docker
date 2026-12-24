@@ -1,4 +1,5 @@
 // Native container acceptance. All resources belong to this run; no live cluster access.
+import {requireSupportedVersion} from "../scripts/clusterio-packages.cjs";
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
 import {mkdirSync, writeFileSync, cpSync, readFileSync, rmSync} from "node:fs";
@@ -119,6 +120,13 @@ async function restartHost(env={},extraHook,dataVolume) {
   create(host,report.images.host,hostArgs(env,dataVolume));copyHook(host);
   if(extraHook)docker("cp",extraHook,host+":/etc/clusterio/pre-start.d/20-case.sh");
   docker("start",host);await hostReady(host);
+}
+function previousImage(role) {
+  const image=docker("image","inspect",options["previous-"+role],"--format","{{.Id}}");
+  const info=JSON.parse(docker("run","--rm","--network","none","--entrypoint","cat",image,"/clusterio/BUILD_INFO"));
+  requireSupportedVersion(info.clusterioVersion);
+  if (role==="controller") report.clusterUpgradeFrom=info.clusterioVersion;
+  return image;
 }
 async function scenario(name,fn) {
   if(options.case!=="all" && options.case!==name) return;
@@ -263,7 +271,7 @@ try {
     docker("start",ctl);await health(ctl);
     assert.equal(local(ctl,"controller","config","show","controller.name"),name);
     // Control: a host whose shutdown rejects must fail the same check.
-    // Clusterio 2.0 is ESM: preload the fault with --import (an .mjs), not --require.
+    // Preload the ESM fault with --import.
     const fault=run+"-fault-host", preload=join(directory,"fail-shutdown.mjs");
     writeFileSync(preload,'import Host from "/clusterio/node_modules/@clusterio/host/dist/node/src/Host.js";\nHost.prototype.shutdown=async()=>{throw new Error("injected shutdown failure");};\n');
     create(fault,report.images.host,[...hostArgs(),"-e","NODE_OPTIONS=--import /tmp/fail-shutdown.mjs"]);
@@ -530,14 +538,31 @@ try {
   }
   if(options["previous-host"]) await scenario("upgrade",async()=>{
     remove(host);
-    const previous=docker("image","inspect",options["previous-host"],"--format","{{.Id}}");
+    const previous=previousImage("host");
     report.previousHostImage=previous;
     const name=run+"-previous-config";
     const dataVolume=run+"-upgrade-data";
     docker("volume","create","--label",label+"="+run,dataVolume);volumes.push(dataVolume);
-    // Clusterio 2.0 CLIs need `config create` before `config set` on a missing file; pre-2.0
-    // CLIs create it on `set` and reject `create` as an unknown argument, the only failure tolerated.
-    const script='const cp=require("child_process"),fs=require("fs");const config="/clusterio/data/config-host.json"; const cli=["clusterio","/clusterio/node_modules/.bin/clusteriohost","--log-level","error","--config",config,"config"]; cp.execFileSync("chown",["clusterio:clusterio","/clusterio/data"]); if(!fs.existsSync(config)) try{cp.execFileSync("gosu",[...cli,"create"],{stdio:["ignore","pipe","pipe"]});}catch(error){if(!String(error.stderr).includes("Unknown argument: create"))throw error;} for(const [key,value] of [["host.id","1"],["host.controller_url","http://controller:8080/"],["host.controller_token",fs.readFileSync("/clusterio/tokens/clusterio-host-1.token","utf8").trim()],["host.name","previous-image-operator"],["host.instances_directory","/clusterio/data/operator-instances"]]) cp.execFileSync("gosu",[...cli,"set",key,"--stdin"],{input:value,stdio:["pipe","pipe","pipe"]}); fs.mkdirSync("/clusterio/data/operator-instances",{recursive:true});fs.writeFileSync("/clusterio/data/operator-instances/keep","retained");';
+    // Use the previous host CLI to persist operator settings on a fresh volume.
+    const script=`
+      const cp=require("node:child_process"), fs=require("node:fs");
+      const config="/clusterio/data/config-host.json";
+      const cli=["clusterio","/clusterio/node_modules/.bin/clusteriohost","--log-level","error","--config",config,"config"];
+      cp.execFileSync("chown",["clusterio:clusterio","/clusterio/data"]);
+      cp.execFileSync("gosu",[...cli,"create"],{stdio:"pipe"});
+      const token=fs.readFileSync("/clusterio/tokens/clusterio-host-1.token","utf8").trim();
+      const id=JSON.parse(Buffer.from(token.split(".")[1],"base64url")).host;
+      // Simulate a stale saved ID after token rotation. The candidate must take the token's ID.
+      const settings={"host.id":id===1 ? 2 : 1,"host.controller_url":"http://controller:8080/","host.controller_token":token,
+        "host.name":"previous-image-operator","host.instances_directory":"/clusterio/data/operator-instances"};
+      for(const [key,value] of Object.entries(settings))
+        cp.execFileSync("gosu",[...cli,"set",key,"--stdin"],{input:String(value),stdio:"pipe"});
+      const saved=JSON.parse(fs.readFileSync(config,"utf8"));
+      for(const [key,value] of Object.entries(settings))
+        if(saved[key]!==value) throw Error("Previous CLI did not persist "+key);
+      fs.mkdirSync("/clusterio/data/operator-instances",{recursive:true});
+      fs.writeFileSync("/clusterio/data/operator-instances/keep","retained");
+    `;
     docker("create","--name",name,"--label",label+"="+run,"--network","none","--user","root",
       "-v",dataVolume+":/clusterio/data","-v",run+"-controller-tokens:/clusterio/tokens:ro","--entrypoint","node",previous,"-e",script);containers.push(name);
     docker("start","-a",name);assert.equal(JSON.parse(docker("inspect",name))[0].State.ExitCode,0);
@@ -546,7 +571,6 @@ try {
     assert.equal(local(host,"host","config","show","host.name"),"previous-image-operator");
     assert.equal(local(host,"host","config","show","host.instances_directory"),"/clusterio/data/operator-instances");
     assert.equal(docker("exec",host,"cat","/clusterio/data/operator-instances/keep"),"retained");
-    // The fixture wrote the pre-2.1 id (1, from the name); the candidate takes it from the token.
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(token(1))));
     report.upgradeBoundary="Configuration written by previous native CLI, then candidate startup; no game or database migration";
   }); else if(options.case==="all" || options.case==="upgrade") {
@@ -555,8 +579,7 @@ try {
   }
   if(options["previous-host"] && options["previous-controller"]) await scenario("cluster-upgrade",async()=>{
     // A cluster created and used by the previous images, then restarted on the candidates.
-    const previous=Object.fromEntries(["controller","host"].map(role=>
-      [role,docker("image","inspect",options["previous-"+role],"--format","{{.Id}}")]));
+    const previous={controller:previousImage("controller"),host:previousImage("host")};
     report.previousClusterImages=previous;
     const up=run+"-up", upCtl=up+"-controller", upHost=up+"-host";
     for(const suffix of ["controller-data","controller-tokens","controller-logs","host-data","host-logs"]) {
@@ -569,24 +592,13 @@ try {
     create(upCtl,previous.controller,upCtlArgs);docker("start",upCtl);await health(upCtl);
     create(upHost,previous.host,upHostArgs);docker("start",upHost);await health(upHost);
     const before=[token(1,upCtl),token(2,upCtl)];
-    // The id the previous controller knows host 1 by: 1 before Clusterio 2.1, random since.
     const hostId=hostIdOf(before[0]);
     controlOn(upCtl,"instance","create","kept");controlOn(upCtl,"instance","assign","kept",String(hostId));
-    const previousVersion=JSON.parse(docker("exec",upCtl,"cat","/clusterio/BUILD_INFO")).clusterioVersion;
-    report.clusterUpgradeFrom=previousVersion;
-    const [major,minor]=String(previousVersion).split(".").map(Number);
-    assert.ok(Number.isInteger(major) && Number.isInteger(minor),"previous controller's BUILD_INFO names no Clusterio version");
-    // Since Clusterio 2.1 the controller creates every host it issues a token for. Before,
-    // a host was registered only once it had connected.
-    const createsHosts=major>2 || (major===2 && minor>=1);
     for(const name of [upHost,upCtl]) {docker("stop","-t","60",name);remove(name);}
     create(upCtl,report.images.controller,upCtlArgs);docker("start",upCtl);await health(upCtl);
-    // Host 1 connected under the previous version, so the controller knows it: token and id
-    // survive. Host 2 never connected: a 2.1 controller created it anyway and its token
-    // survives too; a pre-2.1 token names a host that does not exist and is replaced.
+    // The controller registers both hosts during provisioning, before either connects.
     assert.equal(token(1,upCtl),before[0],"a host that had connected must keep its token");
-    if(createsHosts) assert.equal(token(2,upCtl),before[1],"a host the previous controller created must keep its token");
-    else assert.notEqual(token(2,upCtl),before[1],"a host that never connected must get a new token");
+    assert.equal(token(2,upCtl),before[1],"a host that never connected must keep its token");
     assert.equal(await accepted(token(2,upCtl),upCtl),true);
     create(upHost,report.images.host,upHostArgs);docker("start",upHost);await hostReady(upHost);
     assert.equal(local(upHost,"host","config","show","host.id"),String(hostId));

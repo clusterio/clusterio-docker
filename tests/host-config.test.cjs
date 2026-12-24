@@ -46,9 +46,9 @@ test("fresh config: id from the token, port range from the name's number includi
   assert.equal(hostNumber("clusterio-host-01"),1);
   assert.throws(()=>hostNumber("host-99999999999999999999"), /valid host number/);
 });
-test("the pre-alpha-14 slave claim names the host id too", t => {
+test("a token without the host claim cannot replace the saved identity", t => {
   const options=fixture(t); options.env.CLUSTERIO_HOST_TOKEN=jwt(5,"slave");
-  assert.equal(plan(stored,options).get("host.id"),5);
+  assert.throws(()=>plan(stored,options), /host id.*Configuration was retained/);
 });
 test("log retention: digits are written, empty writes nothing, anything else throws", t => {
   const options=fixture(t);
@@ -91,8 +91,9 @@ test("the token check maps the controller's answer and never waits on a URL that
   // A proxy in front of a controller that is down is not the controller's answer.
   for (const status of [500, 502, 503, 429]) assert.equal(await checkToken(values, answering(status)), "unreachable");
   assert.equal(await checkToken(values, async () => { throw new TypeError("fetch failed"); }), "unreachable");
-  // A controller older than Clusterio 2.1 has no such endpoint.
-  for (const status of [404, 403, 302]) assert.equal(await checkToken(values, answering(status)), "unsupported");
+  for (const status of [404, 403, 302]) {
+    await assert.rejects(checkToken(values, answering(status)), new RegExp("HTTP " + status));
+  }
   for (const url of ["clusterio-controller:8080/", "ftp://controller/", "http://bad host/", "", undefined]) {
     await assert.rejects(checkToken({...values, "host.controller_url":url}, answering(200)), /Invalid effective host.controller_url/, String(url));
   }

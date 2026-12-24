@@ -80,7 +80,7 @@ function controllerClient(controlConfig) {
         body: JSON.stringify({ name }),
       });
       const body = await response.json().catch(() => ({}));
-      if (response.status === 404) throw new Error("this controller has no host pairing endpoint (Clusterio older than 2.1)");
+      if (response.status === 404) throw new Error("host pairing endpoint returned HTTP 404. Check the controller URL and use Clusterio 2.1.1 or newer");
       if (response.status !== 200 || !Number.isInteger(body.hostId) || typeof body.token !== "string")
         throw new Error("the controller refused to create the host (status " + response.status
           + (typeof body.error === "string" ? ", " + body.error : "") + ")");

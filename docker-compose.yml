@@ -57,7 +57,7 @@ services:
       - "${CONTROLLER_HTTP_PORT:-8080}:${CONTROLLER_HTTP_PORT:-8080}"
     volumes:
       - controller-data:/clusterio/data
-      # Existing installs: migrate these directories before recreating (docs/consumer-integration.md).
+      # Keep these mounts when recreating the controller (docs/consumer-integration.md).
       - controller-mods:/clusterio/mods
       - controller-static:/clusterio/static
       - controller-logs:/clusterio/logs

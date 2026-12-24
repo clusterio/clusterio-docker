@@ -6,7 +6,7 @@ DATA_DIR="/clusterio/data"
 CONFIG_PATH="$DATA_DIR/config-controller.json"
 TOKENS_DIR="/clusterio/tokens"
 # Cluster-ADMIN ctl config shared with the hosts. The filename is this
-# image's token-exchange contract; its keys follow Clusterio 2.0 (ctl.*).
+# image's token-exchange contract; the configuration keys use ctl.*.
 CONTROL_CONFIG="$TOKENS_DIR/config-control.json"
 EXTERNAL_PLUGINS_DIR="/clusterio/external_plugins"
 SEED_DATA_DIR="/clusterio/seed-data"
@@ -151,10 +151,8 @@ if [ "$FIRST_RUN" = true ]; then
   mv "$SETUP_CONFIG" "$CONFIG_PATH"
 fi
 
-# Log retention (Clusterio 2.1). Log files older than controller.log_retention_days
-# (30 unless set) are deleted when the controller starts, and hourly after that — the first
-# start after an upgrade from 2.0 included. So this must be written before `run`, and a
-# value that cannot be applied stops the start: carrying on would delete the logs.
+# Log retention is applied at startup and hourly. Verify the setting before starting
+# the controller, since continuing with a rejected value could delete logs.
 if [ -n "${CLUSTERIO_LOG_RETENTION_DAYS:-}" ]; then
   if ! [[ "$CLUSTERIO_LOG_RETENTION_DAYS" =~ ^[0-9]{1,5}$ ]]; then
     echo "ERROR: CLUSTERIO_LOG_RETENTION_DAYS must be a whole number of days (0 keeps logs forever), got '$CLUSTERIO_LOG_RETENTION_DAYS'" >&2
@@ -165,23 +163,6 @@ if [ -n "${CLUSTERIO_LOG_RETENTION_DAYS:-}" ]; then
   if [ "$APPLIED_RETENTION" != "$((10#$CLUSTERIO_LOG_RETENTION_DAYS))" ]; then
     echo "ERROR: could not set controller.log_retention_days to $CLUSTERIO_LOG_RETENTION_DAYS (it reads back as '$APPLIED_RETENTION')" >&2
     exit 1
-  fi
-fi
-
-# Clusterio 2.0 renamed clusterioctl's config fields from control.* to ctl.*. A ctl
-# config minted by an alpha image still carries control.* keys, which 2.0's
-# clusterioctl ignores ("Missing URL and/or token"). Rename them in place — same
-# token, same file, idempotent — so existing token volumes keep working.
-if [ -f "$CONTROL_CONFIG" ] && grep -q '"control\.controller_token"' "$CONTROL_CONFIG" \
-   && ! grep -q '"ctl\.controller_token"' "$CONTROL_CONFIG"; then
-  echo "Migrating $CONTROL_CONFIG keys from control.* to ctl.* (Clusterio 2.0)"
-  # Atomic (tmp + rename): hosts may be reading this file over the shared volume.
-  # Non-fatal: a corrupt file only breaks ctl-dependent seeding, not the controller.
-  if node /scripts/ctl-config.cjs migrate "$CONTROL_CONFIG"; then
-    chown clusterio:clusterio "$CONTROL_CONFIG"
-    chmod 600 "$CONTROL_CONFIG"
-  else
-    echo "WARNING: could not migrate $CONTROL_CONFIG (unreadable JSON?) — clusterioctl-dependent seeding will fail until it is regenerated" >&2
   fi
 fi
 

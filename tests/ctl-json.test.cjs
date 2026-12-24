@@ -42,16 +42,13 @@ test("save-size finds a save by its exact name", () => {
   assert.equal(answer("save-size", saves, ["world-2.zip"]), 7);
   assert.equal(answer("save-size", saves, ["world"]), undefined);
 });
-test("resolve-host prefers the token's id, then a unique name, then id N", () => {
-  assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "933475968", "1"]), "933475968");
-  // A token id that is not registered does not win.
-  assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "77", "1"]), 933475968);
-  assert.equal(answer("resolve-host", hosts, ["twin", "", "41"]), "41");
-  assert.equal(answer("resolve-host", hosts, ["twin", "42", "41"]), "42");
-  assert.equal(answer("resolve-host", hosts, ["twin", "", "3"]), undefined);
-  assert.equal(answer("resolve-host", hosts, ["clusterio-host-3", "", "2"]), "2");
-  assert.equal(answer("resolve-host", hosts, ["clusterio-host-3", "", "3"]), undefined);
+test("resolve-host prefers a registered token id, then a unique name, never a folder number", () => {
+  assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "933475968"]), "933475968");
+  assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "77"]), 933475968);
+  assert.equal(answer("resolve-host", hosts, ["twin", "42"]), "42");
+  assert.equal(answer("resolve-host", hosts, ["twin"]), undefined);
   assert.equal(answer("resolve-host", hosts, ["clusterio-host-3"]), undefined);
+  assert.equal(answer("resolve-host", [{name:"other",id:3}], ["clusterio-host-3"]), undefined);
 });
 test("instance fields, empty when unset", () => {
   assert.equal(answer("instance", instances, ["TestInstance", "assignedHost"]), 933475968);

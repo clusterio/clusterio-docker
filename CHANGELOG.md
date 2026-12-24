@@ -13,6 +13,14 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **Clusterio 2.1.1 is the minimum supported version** for both images and upgrades.
+  Existing 2.1.1 and 2.1.2 installations keep their data mounts and tokens. A host now stops
+  if the pairing check receives an unexpected HTTP status. Check the controller URL and proxy
+  if this happens. Seeding needs a registered host ID from the token or a unique matching
+  host name. A folder number alone no longer selects a host.
+
+## 2026-12-24
+
 - **The controller is healthy before it creates the seeded instances.** Controller image, for
   compose files without a `healthcheck` of their own for the controller, such as the example in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only

@@ -14,14 +14,10 @@ test("the host claim is the host id", () => {
   assert.equal(tokenHostId(jwt({aud:"host", host:2147483647})), 2147483647);
   assert.equal(tokenHostId("  " + jwt({aud:"host", host:3}) + "\n"), 3);
 });
-test("the slave claim of pre-alpha-14 tokens is accepted; host wins when both are present", () => {
-  assert.equal(tokenHostId(jwt({aud:"slave", slave:5})), 5);
-  assert.equal(tokenHostId(jwt({aud:"host", host:6, slave:5})), 6);
-});
 test("a token that does not name a valid host id throws", () => {
   for (const token of [
     "a.b.c", "", "x.y", "x." + encode({host:1}), "x." + encode({host:1}) + ".y.z",
-    jwt({aud:"host"}), jwt({host:"1"}), jwt({host:1.5}), jwt({host:-1}), jwt({host:2147483648}),
+    jwt({aud:"host"}), jwt({slave:5}), jwt({host:"1"}), jwt({host:1.5}), jwt({host:-1}), jwt({host:2147483648}),
     "x." + Buffer.from("not json").toString("base64url") + ".y", undefined, 7,
   ]) assert.throws(() => tokenHostId(token), /does not name a host id/, String(token));
 });

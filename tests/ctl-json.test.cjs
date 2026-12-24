@@ -30,6 +30,12 @@ test("connected-hosts and host-connected", () => {
   assert.equal(answer("host-connected", hosts, ["2"]), undefined);
   assert.equal(answer("host-connected", hosts, ["99"]), undefined);
 });
+test("not-connected lists the names that no connected host has", () => {
+  const some = [{name:"east", id:1, connected:true}, {name:"west", id:2, connected:false}, {name:"west", id:3, connected:false}];
+  assert.equal(answer("not-connected", some, ["east", "west", "north"]), "west north");
+  assert.equal(answer("not-connected", some, ["east"]), "");
+  assert.equal(answer("not-connected", some, []), "");
+});
 test("resolve-host prefers the token's id, then a unique name, then id N", () => {
   assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "933475968", "1"]), "933475968");
   // A token id that is not registered does not win.

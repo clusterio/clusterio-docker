@@ -156,7 +156,8 @@ clusterio-docker/
 ### Seeding Flow (`seed-instances.sh`)
 
 ```
-1. Wait for all expected hosts to connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
+1. Wait for HOST_COUNT hosts, and for each host that a seed folder names other than clusterio-host-N, to
+   connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
 2. Scan seed-data/hosts/<hostname>/ directories; resolve each folder to a host id:
    the id its clusterio-host-N.token was issued for, else the only host with that name (with or without
    a number), else id N (clusters set up before Clusterio 2.1); none, or the host list cannot be read →
@@ -165,8 +166,9 @@ clusterio-docker/
    a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
       an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
       changed; the list cannot be read → ERROR, the instance is not created. One noted in
-      /clusterio/data/.seed-unfinished/ is continued instead: at c without a host, at e with one (a missing
-      save is uploaded only if it was never started and has no save but seeding's own, otherwise WARNING)
+      /clusterio/data/.seed-unfinished/ for this host folder is continued instead, at the first step
+      that is not done. A missing save is uploaded only if the instance was never started and has no
+      save but seeding's own, and settings only if it was never started; otherwise WARNING, left alone
    b. instance.json read by instance-config.cjs: unusable → ERROR, nothing created. Host check (`host list
       --output json`): host not connected → WARNING, not created, counted as a deferral; the list cannot be
       read → ERROR, not created. Otherwise note it as unfinished and create it via clusterioctl
@@ -174,9 +176,9 @@ clusterio-docker/
       A refused setting → ERROR, stop here; one of a plugin the cluster lacks → WARNING, go on
    d. Assign to the resolved host id
    e. Upload .zip save files, then set instance.auto_start (last, so that no host starts it without its
-      saves), then remove the note. A save that did not arrive → ERROR, stop here
+      saves). Saves are uploaded in order, and the first that does not arrive → ERROR, stop here
    f. Start instance (unless instance.auto_start=false); a mod pack lacking a plugin's required mods
-      stops the retries and prints the controller's error
+      stops the retries and prints the controller's error. Then remove the note, also after a failed start
 4. Exit 0 without failures; 75 when every failure is a deferral; 1 otherwise
 ```
 

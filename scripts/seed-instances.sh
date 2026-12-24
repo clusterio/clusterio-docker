@@ -32,8 +32,12 @@ HOST_COUNT="${2:-0}"
 # the script at a fixture tree. Production always uses the mounted default.
 SEED_DATA_DIR="${SEED_DATA_DIR:-/clusterio/seed-data}"
 TOKENS_DIR="${TOKENS_DIR:-/clusterio/tokens}"
-# One file per unfinished instance, named like it. It holds a line `uploading NAME` for each
-# save seeding began to upload and `uploaded NAME` for each that arrived.
+# One file per unfinished instance, named like it, with these lines:
+#   host FOLDER       the seed folder it belongs to
+#   settings applied  once instance.json was applied completely
+#   uploading NAME    a save of seeding's that has not arrived
+#   uploaded NAME     one that has; the last line about a save counts
+# Lines are only added, so a run that is killed while writing loses none.
 SEED_STATE_DIR="${SEED_STATE_DIR:-/clusterio/data/.seed-unfinished}"
 # How long an auto-started instance gets to reach "running". Overridable for the same test.
 START_WAIT_SECONDS="${START_WAIT_SECONDS:-120}"
@@ -116,24 +120,30 @@ fi
 # Wait for all hosts to connect
 # ---------------------------------------------------------------------------
 wait_for_hosts() {
-  local expected="$1"
-  local connected=0
+  local expected="$1" connected=0 hosts missing="" folder
+  # Seed folders of hosts that HOST_COUNT does not count, because they have a name of their own.
+  local own_names=()
+  for folder in "$SEED_DATA_DIR/hosts"/*/; do
+    folder=$(basename "$folder")
+    if [ -d "$SEED_DATA_DIR/hosts/$folder" ] && ! [[ "$folder" =~ ^clusterio-host-[0-9]+$ ]]; then own_names+=("$folder"); fi
+  done
 
-  if [ "$expected" -le 0 ]; then
+  if [ "$expected" -le 0 ] && [ ${#own_names[@]} -eq 0 ]; then
     return 0
   fi
 
-  echo "Waiting up to ${HOST_WAIT_SECONDS}s for $expected host(s) to connect..."
+  echo "Waiting up to ${HOST_WAIT_SECONDS}s for $expected host(s)${own_names[*]:+ and ${own_names[*]}} to connect..."
   # A wall-clock deadline (SECONDS is bash's elapsed timer), not a count of polls: one
-  # poll can itself take up to the lookup limit.
+  # poll can itself take up to the lookup limit. Polled, because only the controller knows,
+  # and clusterioctl can only be asked.
   local deadline=$((SECONDS + HOST_WAIT_SECONDS))
   while :; do
-    # ctl-json.cjs reads all of its input, so the pipe cannot break early.
-    connected=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error host list --output json \
-      --config "$CONTROL_CONFIG" 2>/dev/null | node "$SCRIPT_LIB_DIR/ctl-json.cjs" connected-hosts 2>/dev/null || true)
-    connected=${connected:-0}
+    hosts=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error host list --output json \
+      --config "$CONTROL_CONFIG" 2>/dev/null) || hosts="[]"
+    connected=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" connected-hosts <<<"$hosts" 2>/dev/null) || connected=0
+    missing=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" not-connected "${own_names[@]}" <<<"$hosts" 2>/dev/null) || missing="${own_names[*]}"
 
-    if [ "$connected" -ge "$expected" ]; then
+    if [ "$connected" -ge "$expected" ] && [ -z "$missing" ]; then
       echo "All hosts connected"
       return 0
     fi
@@ -143,7 +153,7 @@ wait_for_hosts() {
     sleep "$HOST_POLL_SECONDS"
   done
 
-  echo "WARNING: Only $connected of $expected host(s) connected after waiting"
+  echo "WARNING: Only $connected of $expected host(s) connected after waiting${missing:+; not connected: $missing}"
 }
 
 # ---------------------------------------------------------------------------
@@ -168,11 +178,15 @@ resolve_host_id() {
 # ---------------------------------------------------------------------------
 # What seeding has begun and not finished. Written as clusterio, who owns the data volume.
 # ---------------------------------------------------------------------------
-begin_unfinished() { gosu clusterio mkdir -p "$SEED_STATE_DIR"; gosu clusterio touch "$SEED_STATE_DIR/$1"; }
-is_unfinished() { [ -f "$SEED_STATE_DIR/$1" ]; }
+# begin_unfinished <instance> <host folder>: starts over, without what an earlier instance of
+# that name left.
+begin_unfinished() { gosu clusterio mkdir -p "$SEED_STATE_DIR"; echo "host $2" | gosu clusterio tee "$SEED_STATE_DIR/$1" >/dev/null; }
+# is_unfinished <instance> <host folder>: the same name in another host's folder is not ours.
+is_unfinished() { [ -f "$SEED_STATE_DIR/$1" ] && has_note "$1" "host $2"; }
 end_unfinished() { gosu clusterio rm -f "$SEED_STATE_DIR/$1"; }
-note_save() { echo "$2 $3" | gosu clusterio tee -a "$SEED_STATE_DIR/$1" >/dev/null; }
-save_has_state() { grep -qxF "$2 $3" "$SEED_STATE_DIR/$1"; }
+note() { echo "$2" | gosu clusterio tee -a "$SEED_STATE_DIR/$1" >/dev/null; }
+has_note() { grep -qxF -- "$2" "$SEED_STATE_DIR/$1"; }
+has_arrived() { [ "$(grep -xF -e "uploading $2" -e "uploaded $2" "$SEED_STATE_DIR/$1" | tail -n 1)" = "uploaded $2" ]; }
 
 # ---------------------------------------------------------------------------
 # apply_instance_config <instance> <instance.json>
@@ -203,49 +217,54 @@ apply_instance_config() {
 
 # ---------------------------------------------------------------------------
 # upload_saves <instance> <instance folder>
-# Uploads the saves that have not arrived yet. Returns 1 when one is still missing.
+# Uploads the saves that have not arrived yet. Stops at the first that fails: an instance loads
+# its newest save, so they have to arrive in the same order as in a run without a failure.
 # ---------------------------------------------------------------------------
 upload_saves() {
-  local instance_name="$1" instance_dir="$2" save_file save_name failed=0
+  local instance_name="$1" instance_dir="$2" save_file save_name
   for save_file in "${instance_dir}"*.zip; do
     [ -f "$save_file" ] || continue
     save_name=$(basename "$save_file")
-    if save_has_state "$instance_name" uploaded "$save_name"; then continue; fi
+    if has_arrived "$instance_name" "$save_name"; then continue; fi
     echo "      Uploading save: $save_name (waits up to ${CTL_TRANSFER_TIMEOUT}s for the controller)"
-    note_save "$instance_name" uploading "$save_name"
-    if ctl_seed_within "$CTL_TRANSFER_TIMEOUT" "save upload '$save_name' -> '$instance_name'" \
-        instance save upload "$instance_name" "$save_file"; then
-      note_save "$instance_name" uploaded "$save_name"
-    else
-      failed=1
-    fi
+    note "$instance_name" "uploading $save_name"
+    ctl_seed_within "$CTL_TRANSFER_TIMEOUT" "save upload '$save_name' -> '$instance_name'" \
+      instance save upload "$instance_name" "$save_file" || return 1
+    note "$instance_name" "uploaded $save_name"
   done
-  return "$failed"
 }
 
 # ---------------------------------------------------------------------------
-# check_saves <instance> <instance folder>
-# For an unfinished instance of an earlier run. Notes the saves that arrived without being noted
-# (Clusterio gives a save its name once it is complete). Sets SAVE_MISSING when one still has to
-# be uploaded and OTHER_SAVE when the instance has a save that is not seeding's. Returns 1 when
-# its saves can't be listed.
+# check_saves <instance> <instance folder> <true|false: was it ever started?>
+# For an unfinished instance of an earlier run. Corrects the notes to the saves that are there,
+# sets SAVE_MISSING when one still has to be uploaded and OTHER_SAVE when the instance has a
+# save that is not seeding's. Returns 1 when its saves can't be listed.
 # ---------------------------------------------------------------------------
 check_saves() {
-  local instance_name="$1" instance_dir="$2" list names name save_file
+  local instance_name="$1" instance_dir="$2" was_started="$3" list names name save_file
   SAVE_MISSING=false OTHER_SAVE=false
   list=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance save list "$instance_name" --output json \
     --config "$CONTROL_CONFIG" 2>/dev/null) || return 1
+  # A host that is stopped while it receives a save leaves NAME.tmp.zip behind. Clusterio never
+  # loads such a file either.
   names=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" names <<<"$list" 2>/dev/null) || return 1
+  names=$(grep -v '\.tmp\.zip$' <<<"$names" || true)
   while IFS= read -r name; do
-    if [ -z "$name" ] || save_has_state "$instance_name" uploaded "$name"; then continue; fi
-    if save_has_state "$instance_name" uploading "$name"; then
-      note_save "$instance_name" uploaded "$name"
-    else
-      OTHER_SAVE=true
-    fi
+    if [ -n "$name" ] && ! has_note "$instance_name" "uploading $name"; then OTHER_SAVE=true; fi
   done <<<"$names"
   for save_file in "${instance_dir}"*.zip; do
-    if [ -f "$save_file" ] && ! save_has_state "$instance_name" uploaded "$(basename "$save_file")"; then SAVE_MISSING=true; fi
+    [ -f "$save_file" ] || continue
+    name=$(basename "$save_file")
+    # Clusterio gives a save its name once it is complete. But a new map is called world.zip,
+    # so after a start only the note says whether the seed save had arrived.
+    if [ "$was_started" = false ] && has_note "$instance_name" "uploading $name"; then
+      if grep -qxF -- "$name" <<<"$names"; then
+        note "$instance_name" "uploaded $name"
+      else
+        note "$instance_name" "uploading $name"
+      fi
+    fi
+    if ! has_arrived "$instance_name" "$name"; then SAVE_MISSING=true; fi
   done
 }
 
@@ -253,6 +272,7 @@ seed_instance() {
   local instance_dir="$1"
   local host_id="$2"
   local host_number="$3"
+  local host_name="$4"
   local host_label="host $4 (id $2)"
   local instance_name
   instance_name=$(basename "$instance_dir")
@@ -274,12 +294,9 @@ seed_instance() {
   if [ "$probe_rc" -eq 0 ]; then
     assigned_host=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" assignedHost <<<"$instances" 2>/dev/null) || probe_rc=2
   fi
-  # Where to continue with an instance that an earlier run began: at its settings while it has
-  # no host, at its saves once it has one.
-  local continue_at=create
-  if [ "$probe_rc" -eq 0 ] && is_unfinished "$instance_name"; then
-    continue_at=settings
-    [ -z "$assigned_host" ] || continue_at=saves
+  local resuming=false
+  if [ "$probe_rc" -eq 0 ] && is_unfinished "$instance_name" "$host_name"; then
+    resuming=true
   elif [ "$probe_rc" -eq 0 ] && [ -n "$assigned_host" ]; then
     echo "    Instance '$instance_name' already exists — skipping"
     return 0
@@ -313,7 +330,7 @@ seed_instance() {
     --config "$CONTROL_CONFIG" 2>/dev/null) || connected_rc=2
   [ "$connected_rc" -ne 0 ] || node "$SCRIPT_LIB_DIR/ctl-json.cjs" host-connected "$host_id" <<<"$hosts" >/dev/null 2>&1 || connected_rc=$?
   if [ "$connected_rc" -eq 1 ]; then
-    if [ "$continue_at" = create ]; then
+    if [ "$resuming" = false ]; then
       echo "    WARNING: $host_label is not connected, so instance '$instance_name' is not created yet." >&2
     else
       echo "    WARNING: $host_label is not connected, so seeding does not continue with instance '$instance_name' yet." >&2
@@ -327,50 +344,47 @@ seed_instance() {
     return 1
   fi
 
-  if [ "$continue_at" = saves ]; then
+  local was_started=false
+  if [ "$resuming" = true ]; then
     echo "    Continuing with instance '$instance_name', which an earlier start did not finish"
-    if ! check_saves "$instance_name" "$instance_dir"; then
-      echo "      ERROR: could not list the saves of '$instance_name', so seeding does not continue with it." >&2
-      SEED_FAILURES=$((SEED_FAILURES + 1))
-      return 1
-    fi
-    # A save uploaded now would be the newest one, which is the one an instance loads: uploading
-    # into an instance that somebody has played on would bring back the old world.
     local started_at
     started_at=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" startedAtMs <<<"$instances" 2>/dev/null) || true
-    if [ "$SAVE_MISSING" = true ] && { [ "$OTHER_SAVE" = true ] || [ "${started_at:-0}" != 0 ]; }; then
-      echo "      WARNING: a save of '$instance_name' never arrived, but somebody has started the instance or given it another save since then. Seeding leaves it as it is and uploads nothing more to it." >&2
+    [ "${started_at:-0}" = 0 ] || was_started=true
+  else
+    echo "    Creating instance: $instance_name"
+    # Noted first: a run that is stopped right after the create must recognise it as its own.
+    begin_unfinished "$instance_name" "$host_name"
+    # Everything below depends on it existing, so bail out of this instance rather than
+    # running assign/upload/start against nothing.
+    local create_rc=0
+    ctl_seed "instance create '$instance_name'" instance create "$instance_name" || create_rc=$?
+    if [ "$create_rc" -ne 0 ]; then
+      echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
+      # Without an answer the controller may still create it, so that one stays noted.
+      if [ "$create_rc" -ne 124 ] && [ "$create_rc" -ne 137 ]; then end_unfinished "$instance_name"; fi
+      return 1
+    fi
+  fi
+
+  # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
+  # instance reaches its host with notify=true and can fault a host that is starting it.
+  # Assign then delivers the finished config once, with notify=false.
+  # Order pinned by tests/seed-instances-order.test.sh. Only an instance that somebody assigned
+  # by hand before its settings were complete gets them later, and not once it was started.
+  if ! has_note "$instance_name" "settings applied"; then
+    if [ "$was_started" = true ]; then
+      echo "      WARNING: '$instance_name' was started before all settings of $config_file were applied. Seeding leaves it as it is: apply the missing ones by hand." >&2
       end_unfinished "$instance_name"
       return 0
     fi
-  else
-    if [ "$continue_at" = create ]; then
-      echo "    Creating instance: $instance_name"
-      # Noted first: a run that is stopped right after the create must recognise it as its own.
-      begin_unfinished "$instance_name"
-      # Everything below depends on it existing, so bail out of this instance rather than
-      # running assign/upload/start against nothing.
-      local create_rc=0
-      ctl_seed "instance create '$instance_name'" instance create "$instance_name" || create_rc=$?
-      if [ "$create_rc" -ne 0 ]; then
-        echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
-        # Without an answer the controller may still create it, so that one stays noted.
-        if [ "$create_rc" -ne 124 ] && [ "$create_rc" -ne 137 ]; then end_unfinished "$instance_name"; fi
-        return 1
-      fi
-    else
-      echo "    Continuing with instance '$instance_name', which an earlier start did not finish"
-    fi
-
-    # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
-    # instance reaches its host with notify=true and can fault a host that is starting it.
-    # Assign then delivers the finished config once, with notify=false.
-    # Order pinned by tests/seed-instances-order.test.sh.
     if [ -f "$config_file" ] && ! apply_instance_config "$instance_name" "$config_file"; then
       echo "      Skipping remaining steps for '$instance_name': it would run without the settings above. Correct $config_file and restart the controller; seeding then continues with it." >&2
       return 1
     fi
+    note "$instance_name" "settings applied"
+  fi
 
+  if [ -z "$assigned_host" ]; then
     # Assign to host. An unassigned instance cannot start, so the same applies.
     echo "      Assigning to $host_label"
     ctl_seed "instance assign '$instance_name' -> host $host_id" \
@@ -385,6 +399,19 @@ seed_instance() {
     # to the consumer) — but made visible (docs/seed-data.md).
     if [ ! -f "$config_file" ] || ! grep -q '"auto_pause"' "$config_file"; then
       echo "      INFO: '$instance_name' has no explicit auto_pause setting — headless servers pause at 0 players, freezing on_tick plugins (see docs/seed-data.md)"
+    fi
+  else
+    if ! check_saves "$instance_name" "$instance_dir" "$was_started"; then
+      echo "      ERROR: could not list the saves of '$instance_name', so seeding does not continue with it." >&2
+      SEED_FAILURES=$((SEED_FAILURES + 1))
+      return 1
+    fi
+    # A save uploaded now would be the newest one, which is the one an instance loads: uploading
+    # into an instance that somebody has played on would bring back the old world.
+    if [ "$SAVE_MISSING" = true ] && { [ "$OTHER_SAVE" = true ] || [ "$was_started" = true ]; }; then
+      echo "      WARNING: a save of '$instance_name' never arrived, but somebody has started the instance or given it another save since then. Seeding leaves it as it is and uploads nothing more to it." >&2
+      end_unfinished "$instance_name"
+      return 0
     fi
   fi
 
@@ -402,7 +429,13 @@ seed_instance() {
     ctl_seed "setting 'instance.auto_start' of '$instance_name'" \
       instance config set "$instance_name" instance.auto_start "$auto_start_setting" || return 1
   fi
-  end_unfinished "$instance_name"
+
+  # The host of an instance with instance.auto_start may have started it already.
+  if [ "$resuming" = true ] && [ "$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" status <<<"$instances" 2>/dev/null)" = running ]; then
+    echo "      Instance '$instance_name' is running."
+    end_unfinished "$instance_name"
+    return 0
+  fi
 
   local auto_start="${auto_start_setting:-true}"
   if [ "$auto_start" = "true" ]; then
@@ -472,6 +505,9 @@ seed_instance() {
   else
     echo "      Skipping auto-start (instance.auto_start=false)"
   fi
+  # Only now: a run that is stopped during the export or the start does both again. A start that
+  # failed is reported above and not repeated, because the instance is complete.
+  end_unfinished "$instance_name"
 }
 
 # ---------------------------------------------------------------------------

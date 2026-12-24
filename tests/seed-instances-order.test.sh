@@ -112,7 +112,8 @@ SH
 #   STUB_START_ERR   when set, `instance start` prints it on stderr and exits 1
 #   STUB_ASSIGN_ERR  when set, `instance assign` prints it on stderr and exits 1
 #   STUB_REFUSE      a setting that `instance config set` refuses, with STUB_REFUSE_ERR
-#   STUB_UPLOAD_ERR  when set, `instance save upload` prints it on stderr and exits 1
+#   STUB_UPLOAD_ERR  when set, `instance save upload` prints it on stderr and exits 1, for
+#                    every save or only for the one named STUB_UPLOAD_ONLY
 #   STUB_SAVES       names `instance save list` reports beside the uploaded ones
 #   STUB_SAVES_FAIL  when set, `instance save list` fails
 #   STUB_HANG        when set, a call whose arguments contain it never answers
@@ -209,7 +210,7 @@ case "$args" in
     echo "Command ran successfully"
     ;;
   *"instance save upload "*)
-    if [ -n "${STUB_UPLOAD_ERR:-}" ]; then
+    if [ -n "${STUB_UPLOAD_ERR:-}" ] && [[ "$args" == *"/${STUB_UPLOAD_ONLY:-}"* ]]; then
       printf '%s\n' "$STUB_UPLOAD_ERR" >&2
       exit 1
     fi
@@ -934,6 +935,98 @@ else
   fail "an instance whose saves had arrived was not finished (exits $cut_off, $run_rc)"; dump_run "$D"
 fi
 
+echo "=== Case 28b: notes of an earlier run are checked against what is there ==="
+DISK="[error] Error uploading save: disk full"
+# The host was killed while it received the save: Clusterio leaves world.tmp.zip.
+D="$WORK/case-cut-off"
+fixture "$D" CutOff
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK"
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES=world.tmp.zip
+if [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance save upload CutOff" "$D/calls.log")" -eq 2 ] && grep -qF "instance start CutOff" "$D/calls.log"; then
+  pass "a half-received save is not somebody else's: it is uploaded again and the instance starts"
+else
+  fail "a half-received save stopped the instance (exit $run_rc)"; dump_run "$D"
+fi
+# One save arrived, the other did not, and the instance was deleted or its host lost its data.
+for lost in instance data; do
+  D="$WORK/case-lost-$lost"
+  fixture "$D" Lost
+  : > "$D/seed-data/hosts/clusterio-host-1/Lost/zz-last.zip"
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK" STUB_UPLOAD_ONLY=zz-last.zip
+  rm -f "$D/calls.log.saves"
+  if [ "$lost" = instance ]; then : > "$D/calls.log"; rm -f "$D/calls.log.assigned"; fi
+  before=$(count_calls "$D")
+  run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+  if [ "$run_rc" -eq 0 ] && [ "$(new_calls "$D" "$before" | grep -oE "instance save upload Lost [^ ]*" | sed 's|.*/||' | tr '\n' ' ')" = "world.zip zz-last.zip " ]; then
+    pass "after the $lost was lost, every save is uploaded again"
+  else
+    fail "a save was taken for uploaded after the $lost was lost (exit $run_rc)"; dump_run "$D"
+  fi
+done
+# The newest save is loaded, so the first must not arrive after the second.
+D="$WORK/case-order"
+fixture "$D" Order
+: > "$D/seed-data/hosts/clusterio-host-1/Order/zz-newest.zip"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK" STUB_UPLOAD_ONLY=world.zip
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && [ "$(cat "$D/calls.log.saves" | tr '\n' ' ')" = "world.zip zz-newest.zip " ]; then
+  pass "after a failure the saves still arrive in their order"
+else
+  fail "a retry changed which save is the newest (exit $run_rc)"; dump_run "$D"
+fi
+# A new map is called world.zip too.
+D="$WORK/case-new-map"
+fixture "$D" NewMap
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK"
+echo NewMap >> "$D/calls.log.started"
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES=world.zip
+if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: a save of 'NewMap' never arrived" "$D/run.out"; then
+  pass "a new map called world.zip is not taken for the seed save"
+else
+  fail "a new map passed for the seed save (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 28c: an unfinished instance keeps to its own host folder and its own settings ==="
+D="$WORK/case-same-name"
+fixture "$D" Twin
+fixture "$D" Twin clusterio-host-2
+run_seed "$D" 0 STUB_HOSTS="$TWO_HOSTS" STUB_UPLOAD_ERR="$DISK"
+if [ "$run_rc" -eq 1 ] && [ "$(grep -c "instance save upload Twin" "$D/calls.log")" -eq 1 ] && ! grep -qF "clusterio-host-2/Twin/world.zip" "$D/calls.log"; then
+  pass "the save of another host's folder is not uploaded into it"
+else
+  fail "two folders of the same name were mixed up (exit $run_rc)"; dump_run "$D"
+fi
+D="$WORK/case-assigned-by-hand"
+fixture "$D" ByHand
+echo '{"factorio.settings": {"game_password": "x"}}' > "$D/seed-data/hosts/clusterio-host-1/ByHand/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_REFUSE=factorio.settings STUB_REFUSE_ERR="[error] refused"
+echo "ByHand 1" >> "$D/calls.log.assigned"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && new_calls "$D" "$before" | grep -qF 'instance config set ByHand factorio.settings {"game_password":"x"}' \
+   && new_calls "$D" "$before" | grep -qF "instance start ByHand"; then
+  pass "an instance that was assigned by hand still gets its settings before it starts"
+else
+  fail "an instance started without its settings (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 28d: a run that is stopped while it starts the instance is finished by the next ==="
+D="$WORK/case-killed-start"
+fixture "$D" Killed
+mkdir -p "$D/tokens"; : > "$D/calls.log"
+env PATH="$WORK/bin:$PATH" CALL_LOG="$D/calls.log" SEED_DATA_DIR="$D/seed-data" TOKENS_DIR="$D/tokens" SEED_STATE_DIR="$D/state" \
+  STUB_HOSTS="$UPGRADED_HOSTS" STUB_HANG="instance start" CTL_LOOKUP_TIMEOUT=30 bash "$SEED_SCRIPT" "$WORK/config-control.json" 0 > "$D/run.out" 2>&1 &
+seed_pid=$!
+for _ in $(seq 1 300); do grep -qF "instance start Killed" "$D/calls.log" && break; "$SLEEP" 0.1; done
+kill -9 "$seed_pid"; wait "$seed_pid" 2>/dev/null || true
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && new_calls "$D" "$before" | grep -qF "instance start Killed" && ! new_calls "$D" "$before" | grep -qE "instance (create|assign|save upload) "; then
+  pass "only the start is repeated"
+else
+  fail "an instance that was never started counts as finished (exit $run_rc)"; dump_run "$D"
+fi
+
 echo "=== Case 29: an unfinished instance waits for its host like a new one ==="
 D="$WORK/case-unfinished-offline"
 fixture "$D" Half
@@ -954,7 +1047,14 @@ if [ "$run_rc" -eq 0 ] && grep -qE "instance assign East 555( |\$)" "$D/calls.lo
 else
   fail "a host with a name of its own was not matched (exit $run_rc)"; dump_run "$D"
 fi
-run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+waited=$SECONDS
+run_seed "$D" 0 STUB_HOSTS='[{"name":"factory-east","id":555,"connected":false}]' HOST_WAIT_SECONDS=3
+if [ "$run_rc" -eq 75 ] && [ $((SECONDS - waited)) -ge 3 ] && grep -qF "not connected: factory-east" "$D/run.out"; then
+  pass "seeding waits for it, although HOST_COUNT does not count it (exit 75)"
+else
+  fail "seeding did not wait for a host with a name of its own (exit $run_rc)"; dump_run "$D"
+fi
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" HOST_WAIT_SECONDS=1
 if [ "$run_rc" -eq 1 ] && grep -qF "ERROR: no registered host matches seed folder 'factory-east'" "$D/run.out"; then
   pass "a folder without its host is a failure, so renaming it is enough for the next start"
 else

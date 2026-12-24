@@ -819,6 +819,11 @@ Node code, restart the **host container**, not just the instance.
 
 ## Troubleshooting
 
+### `docker exec` cannot find a path in Git Bash
+
+Git Bash on Windows rewrites paths such as `/clusterio/data` to
+`C:/Program Files/Git/clusterio/data`. Use PowerShell, or run `export MSYS_NO_PATHCONV=1` first.
+
 ### Permission Denied Errors
 
 The entrypoints start as root, `chown` the data directory to the image's `clusterio` user and
@@ -904,7 +909,7 @@ same everywhere, 1 that it changed, 2 that a server did not answer.
 - **Changes only in the container:** Docker rewrites it. Docker Desktop on Windows does this
   even with matching published ports or host networking; publishing a port covers incoming
   traffic only. For a public listing, run the host where the tool reports a stable port from
-  inside the container, for example Docker on a native Linux machine.
+  inside the container. Docker on a native Linux machine may be one; we have not tried it there.
 - **Changes on the machine too:** the router or the provider rewrites it.
 - **Stays the same in both:** check the incoming path. The game port in the instance log has
   to match the published port (`docker port clusterio-host-1`) and the router's forwarding

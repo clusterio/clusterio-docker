@@ -64,7 +64,8 @@ jobs:
           fi
           echo "Waiting for main run $RUN of $COMMIT to publish its images..."
           # Polled with `gh run view --json`, which needs only `actions: read`. `gh run
-          # watch` also reads check annotations and fails without `checks: read`.
+          # watch` also reads check annotations and fails without `checks: read`. The job's
+          # timeout-minutes ends the wait.
           while true; do
             STATE=$(gh run view "$RUN" --json status,conclusion --jq '.status + " " + (.conclusion // "")')
             case "$STATE" in

@@ -33,7 +33,7 @@ try {
   assert.throws(()=>applyChanges(cli,new Map([["host.id","not-a-number"]])), /did not accept/);
   assert.equal(fs.readFileSync(config,"utf8"),before);
   fs.writeFileSync(config,"broken JSON");
-  assert.throws(()=>reconcile(config,"/opt/factorio","host-1",token,{}), /configuration command failed/);
+  assert.throws(()=>reconcile(config,"/opt/factorio","host-1",token,{}), /configuration command failed: config \w+/);
   assert.equal(fs.readFileSync(config,"utf8"),"broken JSON");
   console.log(JSON.stringify({nativeConfiguration:"passed", invalidWriteRejected:true, unreadableConfigPreserved:true, failedFirstConfigurationRemoved:true}));
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }

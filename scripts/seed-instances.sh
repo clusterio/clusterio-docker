@@ -468,19 +468,31 @@ seed_instance() {
        && [ "$host_number" = "$EXPORT_HOST" ] \
        && [ "${_EXPORT_DONE:-}" != "true" ]; then
       echo "      Exporting game data ($host_label is the designated export host; waits up to ${CTL_TRANSFER_TIMEOUT}s)..."
-      if timeout -k 5 "$CTL_TRANSFER_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance export-data "$instance_name" \
-          --config "$CONTROL_CONFIG" >/dev/null 2>/dev/null; then
+      local _export_rc=0 _retry_cmd
+      # The instance name comes from a directory and can contain spaces or shell operators.
+      printf -v _retry_cmd '/scripts/regenerate-export-data.sh %q' "$instance_name"
+      ctl_run "$CTL_TRANSFER_TIMEOUT" instance export-data "$instance_name" || _export_rc=$?
+      if [ "$_export_rc" -eq 0 ]; then
         echo "      Export-data complete."
         # A host without the game client exports successfully, but exports no icons,
         # and only the host's log says so. Say so here too. What counts as headless
         # is defined in export-host-lib.sh (docs/asset-export.md).
         local _export_host_dir=""
-        _export_host_dir=$(host_factorio_dir "$host_id" "$CONTROL_CONFIG") || true
-        if [ "$_export_host_dir" = "$HEADLESS_FACTORIO_DIR" ]; then
-          echo "      NOTE: $host_label looks headless (its Factorio directory is $HEADLESS_FACTORIO_DIR, used when no game client is installed) — prototypes, locale and settings were exported, but no icons were (the host's log says why). Install the client on this host, then run /scripts/regenerate-export-data.sh (docs/asset-export.md)."
+        if ! _export_host_dir=$(host_factorio_dir "$host_id" "$CONTROL_CONFIG"); then
+          echo "      NOTE: could not ask $host_label for its Factorio directory, so it is not known whether icons were exported. Its log says so (docs/asset-export.md)."
+        elif [ "$_export_host_dir" = "$HEADLESS_FACTORIO_DIR" ]; then
+          echo "      NOTE: $host_label looks headless (its Factorio directory is $HEADLESS_FACTORIO_DIR, used when no game client is installed) — prototypes, locale and settings were exported, but no icons were (the host's log says why). Install the client on this host, then run this in the controller's Bash shell (docs/asset-export.md)"
+          echo "        $_retry_cmd"
         fi
       else
-        echo "      WARNING: export-data failed — check the log of $host_label (docs/asset-export.md)"
+        local _export_err="${CTL_ERR:-clusterioctl exited $_export_rc without a message}"
+        # timeout's own statuses, as in seed_failed.
+        if [ "$_export_rc" -eq 124 ] || [ "$_export_rc" -eq 137 ]; then
+          _export_err="no answer within ${CTL_TRANSFER_TIMEOUT}s; the host may still be exporting"
+        fi
+        echo "      WARNING: export-data failed: $_export_err" >&2
+        echo "        Check the log of $host_label, then run this in the controller's Bash shell (docs/asset-export.md)" >&2
+        echo "        $_retry_cmd" >&2
       fi
       _EXPORT_DONE=true
     fi
@@ -490,7 +502,8 @@ seed_instance() {
     # fire before the host had created the instance dir and swallowed the
     # failure — an instance silently stayed stopped. Retry until running,
     # WARN loud on giving up, with the last error the start command gave.
-    # Each attempt and each status query is bounded by the lookup limit.
+    # Each attempt and each status query is bounded by the lookup limit. Polled, because
+    # clusterioctl can only ask for an instance's state, not wait for it.
     local _start_deadline=$((SECONDS + START_WAIT_SECONDS)) _started=false _start_err="" _err _list
     local _mods_missing=false
     while [ "$SECONDS" -lt "$_start_deadline" ]; do

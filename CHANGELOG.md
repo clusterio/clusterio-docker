@@ -13,6 +13,16 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **Errors that say what to do.** Both images. Nothing to change on your side.
+  - A lost tokens volume: the controller names the missing admin login. How to write it again is in
+    [consumer-integration.md](docs/consumer-integration.md#when-the-tokens-volume-is-lost).
+  - A host setting that cannot be saved is named, and so is the 30-second limit if that was the cause.
+  - A failed asset export during seeding shows the reason. Both a failure and an export without
+    icons on a headless host print the retry command with the instance name. If the host cannot
+    be asked whether it has the game client, the log says so.
+
+## 2026-12-24
+
 - **New example games follow stable Factorio** and are not listed publicly. Existing games
   keep their version settings. A host with Factorio credentials checks the client version
   at startup and downloads missing releases alongside cached ones. Allow disk space for

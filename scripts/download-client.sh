@@ -190,7 +190,7 @@ client_matches() {
 # them, never over a working copy. A pinned instance can still use its binary.
 select_client() {
     local volume="$1" image="$2" index="$3"
-    local tag="${FACTORIO_CLIENT_TAG:-stable}" build="${FACTORIO_CLIENT_BUILD:-expansion}"
+    local tag="${FACTORIO_CLIENT_TAG:-${FACTORIO_VERSION:-stable}}" build="${FACTORIO_CLIENT_BUILD:-expansion}"
     local direct="" version target archive dir lock wanted=""
     local -A clients=()
     CLIENT_DIR=""

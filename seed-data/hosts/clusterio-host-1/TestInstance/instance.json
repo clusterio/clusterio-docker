@@ -1,6 +1,5 @@
 {
 	"instance.auto_start": true,
-	"factorio.version": "stable",
 	"factorio.settings": {
 		"name": "Inst1",
 		"description": "Server description or Discord link",

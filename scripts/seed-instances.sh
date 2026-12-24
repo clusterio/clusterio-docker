@@ -195,7 +195,8 @@ apply_instance_config() {
   local instance_name="$1" config_file="$2"
   local applied=0 rc refused=0 field value
 
-  echo "      Applying instance.json configuration..."
+  if [ ! -f "$config_file" ]; then config_file=""; fi
+  echo "      Applying instance configuration..."
   while IFS= read -r -d '' field && IFS= read -r -d '' value; do
     rc=0
     ctl_run "$CTL_ACTION_TIMEOUT" instance config set "$instance_name" "$field" "$value" || rc=$?
@@ -393,7 +394,7 @@ seed_instance() {
       end_unfinished "$instance_name"
       return 0
     fi
-    if [ -f "$config_file" ] && ! apply_instance_config "$instance_name" "$config_file"; then
+    if ! apply_instance_config "$instance_name" "$config_file"; then
       echo "      Skipping remaining steps for '$instance_name': it would run without the settings above. Correct $config_file and restart the controller; seeding then continues with it." >&2
       return 1
     fi

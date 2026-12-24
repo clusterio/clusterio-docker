@@ -5,7 +5,8 @@ on:
     # NOTE: '*' deliberately does NOT match slash-named branches (feat/..., docs/...) —
     # GitHub's single-star stops at '/'. That keeps feature branches from publishing
     # image tags. Pre-merge validation for release branches comes from pull_request below.
-    branches: ['*']
+    # Reserve the moving aliases and immutable pins for their owning workflows.
+    branches: ['*', '!stable', '!latest', '!*.r[0-9]*']
     # Revision pin tags (<CLUSTERIO_VERSION>.r<N>) build nothing here: release-pin.yml gives
     # the images this workflow published from `main` their pin tag.
   pull_request:
@@ -82,7 +83,7 @@ jobs:
       - name: Export regeneration — headless hosts are refused
         run: bash tests/regenerate-export-guard.test.sh
 
-      - name: Compose — what EXPORT_HOST in .env means
+      - name: Compose — export selection and release tracks
         shell: bash
         run: |
           set -eo pipefail
@@ -96,6 +97,12 @@ jobs:
           check_export_host 'EXPORT_HOST=2' 2
           check_export_host 'EXPORT_HOST=0' 0
           check_export_host 'EXPORT_HOST=' ''
+          for tag in latest stable 2.1.2.r7; do
+            CLUSTERIO_IMAGE_TAG="$tag" FACTORIO_VERSION=2.1.25 docker compose config --format json |
+              jq -e --arg tag "$tag" 'all(.services[];
+                (.image | endswith(":" + $tag)) and .environment.CLUSTERIO_IMAGE_TAG == $tag
+                and .environment.FACTORIO_VERSION == "2.1.25")'
+          done
 
       # Stubbed, no registry. release-pin.yml runs the script for real only when a
       # revision pin tag is pushed, so this is the check of it a pull request gets.

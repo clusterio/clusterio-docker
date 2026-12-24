@@ -62,6 +62,7 @@ for reproducibility:
 | `:2.1.2.rN` | Clusterio version **+** docker revision | **immutable pin — pin the newest one in [Releases](https://github.com/clusterio/clusterio-docker/releases)** |
 | `:2.1.2` | bundled Clusterio version (`main` builds) | moves as the docker layer rebuilds |
 | `:latest` | newest `main` build | moves |
+| `:stable` | newest published production revision, same digest as its immutable pin | moves on release |
 | `:main` | newest `main` build (alias of `:latest`) | moves |
 
 `.rN` (separated by a dot, not a hyphen) resets to `r1` on each Clusterio bump; a `2.1.2.rN`
@@ -78,10 +79,36 @@ rebuild). Custom/fork lines (see Branch model) publish under their branch name i
 > configuration target (entrypoint defaults, seeded mod pack, DLC enable list, the Factorio
 > version CI tests against), not baked game content.
 
-New example games follow Factorio's `stable` channel. Seeding leaves existing games alone.
-To hold a game at a specific release, set its `factorio.version` to the full version number.
-On a graphical host, set `FACTORIO_CLIENT_TAG` to that version too. See
-[updating a cached client](docs/asset-export.md#updating-a-cached-client).
+### Choose a release track
+
+Set `CLUSTERIO_IMAGE_TAG` in `.env` for the controller and all hosts together.
+
+| Compose setting | Docker images | Default Factorio for new seeds and client downloads |
+|---|---|---|
+| `latest` (default) or `main` | Latest accepted main build | `latest`, which can include experimental builds |
+| `stable` | Most recent production release | Exact version selected for that release |
+| `2.1.2.r7` | Fixed revision | `2.1.28` |
+
+For example, to follow released images and choose the newest **stable game** independently:
+
+```dotenv
+CLUSTERIO_IMAGE_TAG=stable
+FACTORIO_VERSION=stable
+```
+
+Omit `FACTORIO_VERSION` to use the track default, or specify an exact game version.
+An explicit `factorio.version` in a seed wins for that game. A host can select a different
+download with `FACTORIO_CLIENT_TAG`. Match the client to the games that need it.
+The numeric `DEFAULT_FACTORIO_VERSION` configures the mod pack separately.
+
+To refresh, back up your saves, run `docker compose pull` and then `docker compose up -d`.
+Changing tracks never rewrites existing instance settings. Games already configured with
+a moving channel can still update when restarted. For a repeatable deployment, pin both
+the image revision and the game's full version. See [client updates](docs/asset-export.md#updating-a-cached-client).
+
+With your own Compose file or `docker run`, pass `CLUSTERIO_IMAGE_TAG` into both containers
+as well as selecting the image tag. Docker cannot tell the entrypoint which alias you
+pulled. If the variable is absent, new seeds and client downloads use the `stable` game channel.
 
 ### Branch model
 
@@ -349,7 +376,8 @@ In the compose file, `.env` reaches every host. Put a setting for one host under
 | `FACTORIO_USERNAME` | *(unset)* | Factorio.com username — with the token, checks for a matching client on each host start |
 | `FACTORIO_TOKEN` | *(unset)* | Factorio.com token from [factorio.com/profile](https://factorio.com/profile) |
 | `FACTORIO_CLIENT_BUILD` | `expansion` | Runtime client variant: `expansion` (Space Age) or `alpha` (base game) |
-| `FACTORIO_CLIENT_TAG` | `stable` | Client release channel or exact version to cache on host startup. The instance selects which version runs. |
+| `FACTORIO_VERSION` | Track default | Version for new seeds without their own version and for runtime game client downloads |
+| `FACTORIO_CLIENT_TAG` | `FACTORIO_VERSION` | Override the runtime client download only. The instance selects which version runs. |
 | `SKIP_CLIENT` | `false` | Force headless server even when the game client is available |
 | `FACTORIO_PORT_RANGE` | Auto from the name's number N: `34000 + N × 100` to `+99` (N=1 → `34100-34199`, N=10 → `35000-35099`) | Override the auto-derived game port range (e.g., `34100-34199`) |
 

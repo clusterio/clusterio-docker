@@ -8,10 +8,35 @@ const path = require("node:path");
 const os = require("node:os");
 const skip = process.platform === "win32" && "the client runs in the Linux host";
 
-test("both new example games use the stable release channel", () => {
+test("the image tag supplies a default only when no game version is selected", {skip}, () => {
+  function selected(tag, version="") {
+    const script = path.join(__dirname, "../scripts/factorio-track.sh");
+    const result = spawnSync("bash", ["-ec", 'source "$1"; printf %s "$FACTORIO_VERSION"', "bash", script], {
+      encoding:"utf8", env:{PATH:process.env.PATH,CLUSTERIO_IMAGE_TAG:tag,FACTORIO_VERSION:version},
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  const pin = selected("stable");
+  assert.match(pin, /^\d+\.\d+\.\d+$/);
+  assert.equal(selected("2.1.2.r7"),pin);
+  assert.equal(selected("main"),"latest");
+  assert.equal(selected("latest"),"latest");
+  assert.equal(selected(""),"stable");
+  assert.equal(selected("latest","stable"),"stable");
+  assert.equal(selected("stable","2.1.25"),"2.1.25");
+});
+
+test("both examples inherit the track and explicit game versions win", () => {
+  const {settings} = require("../scripts/instance-config.cjs");
   for (const game of ["clusterio-host-1/TestInstance", "clusterio-host-2/TestInst2"]) {
     const file = path.join(__dirname, "../seed-data/hosts", game, "instance.json");
-    assert.equal(JSON.parse(fs.readFileSync(file))["factorio.version"], "stable");
+    const config = JSON.parse(fs.readFileSync(file));
+    for (const version of ["stable", "latest", "2.1.28", "experimental"]) {
+      assert.equal(Object.fromEntries(settings(config, version))["factorio.version"], version);
+      const own = {...config, "factorio.version":"2.1.25"};
+      assert.equal(Object.fromEntries(settings(own, version))["factorio.version"], "2.1.25");
+    }
   }
 });
 
@@ -67,6 +92,12 @@ test("fresh client downloads stable once and a pin works offline", {skip}, t => 
   assert.ok(start({FACTORIO_CLIENT_TAG:"2.1.28", OFFLINE:"true"}).includes("directory="+target));
   assert.match(start({OFFLINE:"true"}), /Keeping cached clients/);
   assert.ok(start({FACTORIO_TOKEN:""}).includes("directory="+target));
+});
+
+test("the track supplies the client version unless the host has its own selector", {skip}, t => {
+  const {start} = fixture(t);
+  assert.match(start({FACTORIO_VERSION:"2.1.28", OFFLINE:"true"}), /download\n/);
+  assert.doesNotMatch(start({FACTORIO_VERSION:"latest", FACTORIO_CLIENT_TAG:"2.1.28", OFFLINE:"true"}), /download\n/);
 });
 
 test("a previous direct client survives a stable refresh and stays available to pinned games", {skip}, t => {

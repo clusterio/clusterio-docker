@@ -13,6 +13,17 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to
+  `:latest` and new games can follow experimental Factorio releases. Set
+  `CLUSTERIO_IMAGE_TAG=stable` to follow published releases, or pin `2.1.2.r7` for
+  a fixed pair. Both production choices in this release default to Factorio 2.1.28.
+  These choices supersede the earlier example defaults below.
+- **Choose Factorio separately.** Set `FACTORIO_VERSION=stable` to keep following
+  stable game releases on either track, or use an exact version. Explicit seed versions
+  take priority. Existing games keep their settings. Refresh both images together.
+
+## 2026-12-24
+
 - **Clusterio 2.1.1 is the minimum supported version** for both images and upgrades.
   Existing 2.1.1 and 2.1.2 installations keep their data mounts and tokens. A host now stops
   if the pairing check receives an unexpected HTTP status. Neither side follows redirects

@@ -259,7 +259,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | `FACTORIO_USERNAME` | No | — | Factorio.com username — triggers runtime game client download on first startup |
 | `FACTORIO_TOKEN` | No | — | Factorio.com token (from factorio.com/profile) |
 | `FACTORIO_CLIENT_BUILD` | No | `expansion` | Runtime client variant: `expansion` (Space Age) or `alpha` (base game) |
-| `FACTORIO_CLIENT_TAG` | No | `stable` | Factorio client version tag for runtime download |
+| `FACTORIO_VERSION` | No | Track default | New seeds without an explicit game version and runtime client downloads |
+| `FACTORIO_CLIENT_TAG` | No | `FACTORIO_VERSION` | Client download override |
 | `SKIP_CLIENT` | No | `false` | Set to `true` to force headless even when game client is available |
 
 ### Build Arguments (set in `docker-compose.dev.yml` or with `--build-arg`)
@@ -377,6 +378,13 @@ The GitHub Actions workflow (`.github/workflows/docker-build.yml`) runs the `gat
    - **Idempotent restart** (verifies no duplicate instances after `docker compose restart`)
 
 ### Release Process
+
+The `latest` image follows accepted main builds. `stable` moves only after the production
+revision has been published as a GitHub Release. Before cutting a revision, review
+`STABLE_FACTORIO_VERSION` in `scripts/factorio-track.sh` and test that exact version
+with the bundled seeds. After publication, check both stable digests against their
+revision pins. The registry updates one alias at a time. If promotion is interrupted,
+rerun the failed stable job to reconcile both tags from the immutable pins.
 
 Releases happen on the default branch (`main`) and build the **`release`** target
 (`CLUSTERIO_TARGET=release`, npm packages, pinned to `CLUSTERIO_VERSION`).

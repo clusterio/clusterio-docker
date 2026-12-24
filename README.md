@@ -847,8 +847,10 @@ instance is created without an explicit setting.
 
 ### Changing DEFAULT_MOD_PACK after first run
 
-`DEFAULT_MOD_PACK` is applied **on first run only** — changing the env later does nothing (and
-`down -v` to force a re-seed destroys cluster data). Instead, reassign the pack live:
+`DEFAULT_MOD_PACK` is made the default pack **on first run only**. Changing the variable later
+changes no game and no default; it only decides which existing pack the mods in `seed-data/mods/`
+are added to on each start. (`down -v` to force a re-seed destroys cluster data.) Instead, reassign
+the pack live:
 
 ```bash
 docker exec clusterio-controller npx clusterioctl \

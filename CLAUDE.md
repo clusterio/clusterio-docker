@@ -116,7 +116,7 @@ clusterio-docker/
    └── YES:
        a. Default mod pack: find it, create it only when the controller lists none of that name, set it.
           Any failure → ERROR with the reason, mods uploaded, no instances, no marker; the next start retries
-       b. seed-mods.sh: upload .zip mods to controller
+       b. seed-mods.sh: upload .zip mods to controller. A failure → ERROR, no instances, no marker; the next start retries
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
        d. Exit 0 → write .seed-complete marker to data volume
           Exit 75 (every failure is a host not connected) and SEED_RETRY_WAIT_SECONDS > 0 (default 1800)
@@ -194,8 +194,8 @@ clusterio-docker/
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
 | Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host |
-| Mod upload | ⚠️ Partial | Errors swallowed; controller may reject duplicates |
-| Mod pack membership | ✅ | `--add-mods` is idempotent; already-added mods are unchanged |
+| Mod upload | ✅ | Uploaded again on every start; Clusterio replaces the file. A failed upload is an ERROR with the reason |
+| Mod pack membership | ✅ | `--add-mods` sets the version of a mod that is already in the pack; a mod with a failed upload is left out |
 | API seeding block | ✅ | `.seed-complete` marker file |
 | Host configuration | ✅ | Saved name + id from the token in use + explicit overrides + native batch readback |
 

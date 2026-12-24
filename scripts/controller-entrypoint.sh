@@ -252,15 +252,19 @@ if [ "$NEEDS_SEEDING" = true ] && [ "$MOD_PACK_READY" != true ]; then
   # The controller stays up, so that the cluster can be used and repaired. Instances wait:
   # they would run with another mod pack, and a later start would not touch them again.
   echo "ERROR: the default mod pack is not ready (reason above), so no instances are created in this start and $SEED_MARKER is not written. Correct the reason and recreate the controller (docker compose up -d), or restart it: seeding then runs again." >&2
-  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID" || true
 elif [ "$NEEDS_SEEDING" = true ]; then
-  # Seed mods before instances (instances may need them to start)
-  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
-
-  # Seed instances from seed-data/hosts/. A non-zero exit means at least one
-  # instance failed; the script has already logged which and why.
+  # Seed mods before instances: Factorio removes from a save what belongs to a mod that is not
+  # there, so a seeded world must not run before all of them are.
   SEED_RC=0
-  /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" || SEED_RC=$?
+  if /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"; then
+    # Seed instances from seed-data/hosts/. A non-zero exit means at least one
+    # instance failed; the script has already logged which and why.
+    /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" || SEED_RC=$?
+  else
+    echo "ERROR: not all seed mods are in place, so no instances are created in this start. Correct or remove the mods named above and restart the controller." >&2
+    SEED_RC=1
+  fi
   if [ "$SEED_RC" -eq 75 ] && ! [[ "${SEED_RETRY_WAIT_SECONDS:=1800}" =~ ^[0-9]{1,7}$ ]]; then
     echo "ERROR: SEED_RETRY_WAIT_SECONDS must be a whole number of seconds (0 turns the retry off), got '$SEED_RETRY_WAIT_SECONDS' — seeding is not retried in the background" >&2
     SEED_RC=1
@@ -294,8 +298,9 @@ elif [ "$NEEDS_SEEDING" = true ]; then
     echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else
-  # Not first run — upload any new mods added since last run (existing mods are skipped)
-  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+  # Not first run — upload the seed mods again, which picks up any added since the last run.
+  # A failure is reported there and tried again by the next start.
+  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID" || true
 fi
 
 # Honest readiness: everything above (config, bootstrap, the first seeding pass) has ended —

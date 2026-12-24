@@ -43,13 +43,35 @@ install_external_plugins "$EXTERNAL_PLUGINS_DIR"
 # so the plugins' config fields exist.
 install_npm_plugins
 
-# Check if first run (no config file yet)
+# First run: no config file yet. The file is written under another name and gets its real one
+# as the last step, so a setup that fails or is stopped halfway is done again from the start.
+#
+# Images up to 2.1.2.r6 wrote it first. There, a setup that failed left the config file but no
+# admin login, and the controller could never start. Such a volume has neither the admin login
+# (written by the setup) nor the seeding marker (written after the first good start).
 FIRST_RUN=false
-if [ ! -f "$CONFIG_PATH" ]; then
+SETUP_CONFIG="$CONFIG_PATH.setup"
+if [ -f "$CONFIG_PATH" ] && [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ]; then
+  echo "The first setup of this controller was not finished. Doing it again..."
   FIRST_RUN=true
+elif [ ! -f "$CONFIG_PATH" ]; then
   echo "First run detected, configuring controller..."
-  
-  # Seed database files from seed-data/controller/database/ BEFORE any config
+  FIRST_RUN=true
+fi
+if [ "$FIRST_RUN" = true ]; then
+  # Before anything is written: this is the step that is easy to forget.
+  if [ -z "$INIT_CLUSTERIO_ADMIN" ]; then
+    echo "ERROR: INIT_CLUSTERIO_ADMIN is not set, so there is no name for the admin user. Set it in .env (or in the container's environment) and recreate the container: docker compose up -d" >&2
+    exit 1
+  fi
+  rm -f "$SETUP_CONFIG"
+  if [ -f "$CONFIG_PATH" ]; then
+    # Keeps what is set there. The original stays until the setup is complete.
+    cp -p "$CONFIG_PATH" "$SETUP_CONFIG"
+  fi
+
+  # Seed database files from seed-data/controller/database/ BEFORE any config. A file that is
+  # already there stays: it can hold users of a cluster whose setup is only being completed.
   if [ -d "$SEED_DATA_DIR/controller/database" ]; then
     echo "Seeding database files..."
     mkdir -p "$DATA_DIR/database"
@@ -57,51 +79,46 @@ if [ ! -f "$CONFIG_PATH" ]; then
       if [ -f "$db_file" ]; then
         filename=$(basename "$db_file")
         # Skip example files
-        if [[ "$filename" != *.example.json ]]; then
+        if [[ "$filename" != *.example.json ]] && [ ! -e "$DATA_DIR/database/$filename" ]; then
           echo "  Copying: $filename"
-          cp "$db_file" "$DATA_DIR/database/$filename"
+          cp "$db_file" "$DATA_DIR/database/$filename.tmp"
+          mv "$DATA_DIR/database/$filename.tmp" "$DATA_DIR/database/$filename"
         fi
       fi
     done
     chown -R clusterio:clusterio "$DATA_DIR/database"
   fi
-  
+
   # Clusterio 2.0: config files are created explicitly. `config set` against a
   # missing file now fails ("Failed to load") instead of initialising it, and
   # `config create` is a no-op once the file exists.
-  gosu clusterio npx clusteriocontroller --log-level error config create --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error config create --config "$SETUP_CONFIG"
 
   # Configure paths relative to data volume
-  gosu clusterio npx clusteriocontroller --log-level error config set controller.database_directory "$DATA_DIR/database" --config "$CONFIG_PATH"
-  gosu clusterio npx clusteriocontroller --log-level error config set controller.http_port "${CONTROLLER_HTTP_PORT:-8080}" --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error config set controller.database_directory "$DATA_DIR/database" --config "$SETUP_CONFIG"
+  gosu clusterio npx clusteriocontroller --log-level error config set controller.http_port "${CONTROLLER_HTTP_PORT:-8080}" --config "$SETUP_CONFIG"
   if [ -n "$CONTROLLER_PUBLIC_ADDRESS" ]; then
     # The field is controller.public_url; controller.public_address never existed,
     # so this line used to abort the first run (set -e) whenever the variable was set.
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.public_url "$CONTROLLER_PUBLIC_ADDRESS" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.public_url "$CONTROLLER_PUBLIC_ADDRESS" --config "$SETUP_CONFIG"
   fi
   if [ -n "$FACTORIO_USERNAME" ]; then
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_username "$FACTORIO_USERNAME" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_username "$FACTORIO_USERNAME" --config "$SETUP_CONFIG"
   fi
   if [ -n "$FACTORIO_TOKEN" ]; then
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$SETUP_CONFIG"
   fi
 
   # --- Bootstrap (must run BEFORE controller starts) ---
   # These commands modify database files on disk. The controller loads them
   # into memory at startup, so they must be written before `controller run`.
 
-  if [ -z "$INIT_CLUSTERIO_ADMIN" ]; then
-    echo "ERROR: INIT_CLUSTERIO_ADMIN is not set. Cannot create admin user."
-    echo "       Set it in .env or as an environment variable."
-    exit 1
-  fi
-
   # Only create admin if not already present in seeded database
   if [ -f "$DATA_DIR/database/users.json" ] && grep -q "\"name\":.*\"$INIT_CLUSTERIO_ADMIN\"" "$DATA_DIR/database/users.json"; then
     echo "Admin user '$INIT_CLUSTERIO_ADMIN' found in seeded database — skipping bootstrap create-admin"
   else
     echo "Creating admin user: $INIT_CLUSTERIO_ADMIN"
-    gosu clusterio npx clusteriocontroller --log-level error bootstrap create-admin "$INIT_CLUSTERIO_ADMIN" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error bootstrap create-admin "$INIT_CLUSTERIO_ADMIN" --config "$SETUP_CONFIG"
   fi
 
   # Generate control config (token) for API access. The filename stays config-control.json
@@ -110,7 +127,7 @@ if [ ! -f "$CONFIG_PATH" ]; then
   # clusterio (gosu) — the ownership matters: hosts read it over the shared volume as the
   # same uid.
   echo "Generating control config for API access..."
-  gosu clusterio npx clusteriocontroller --log-level error bootstrap create-ctl-config "$INIT_CLUSTERIO_ADMIN" --output "$CONTROL_CONFIG" --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error bootstrap create-ctl-config "$INIT_CLUSTERIO_ADMIN" --output "$CONTROL_CONFIG" --config "$SETUP_CONFIG"
   if [ ! -s "$CONTROL_CONFIG" ]; then
     echo "ERROR: create-ctl-config did not produce $CONTROL_CONFIG — cannot provision API token" >&2
     exit 1
@@ -123,6 +140,9 @@ if [ ! -f "$CONFIG_PATH" ]; then
   gosu clusterio npx clusterioctl --log-level error config set ctl.controller_url "http://localhost:${CONTROLLER_HTTP_PORT:-8080}/" --config "$CONTROL_CONFIG"
   chown clusterio:clusterio "$CONTROL_CONFIG"
   chmod 600 "$CONTROL_CONFIG"
+
+  # The setup is complete: from here on this is not a first run any more.
+  mv "$SETUP_CONFIG" "$CONFIG_PATH"
 fi
 
 # Log retention (Clusterio 2.1). Log files older than controller.log_retention_days

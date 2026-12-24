@@ -11,6 +11,17 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-24
+
+- **A first start of the controller that failed can be repeated.** Controller image. When
+  `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
+  later start failed with "no users loaded", also after the name was set. Now the setup is done
+  again until it is complete.
+  - A data volume that is stuck like this is repaired by the next start with
+    `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
+  - Files in `seed-data/controller/database` no longer replace files that are already in the
+    controller's database.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

@@ -82,6 +82,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | Case | Contract |
 |---|---|
 | lifecycle | Fresh boot, non-root hooks, recreation, persisted configuration/mods/assets/logs, served asset bytes; after both containers were killed and recreated, the host runs under the id its token file names (whether or not the controller had saved the hosts it created) |
+| first-setup | A first setup is done again by the next start when the admin's name was missing (exit 1, nothing written), when the container was killed in its last step, and on a volume that an image up to `2.1.2.r6` left with a config file and no users (its settings stay); each ends healthy with a working admin login, and a restart does not set it up again |
 | shutdown | `docker stop` reaches the controller and host processes (graceful shutdown, no kill) and a controller setting changed just before the stop survives |
 | stale-lock | A killed host leaves a lock naming PID 1 (followed by the process start time); recreated with no configuration writes before start, the host logs `Removing stale host lock file(s) from a previous run`, starts and reconnects. Clusterio 2.1 also treats such a lock as stale by itself, so the case proves the entrypoint removes it, not that the removal is still needed |
 | rotation | An explicit token of another host (paired with the admin token) wins over the mounted token and decides the host id; omitting the override restores the file's token and id; unrelated configuration survives; a revoked host's token is rejected |

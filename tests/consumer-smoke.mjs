@@ -16,7 +16,7 @@ for(let i=0;i<flags.length;i++) {
     options[key.slice(2)]=flags[++i];
   } else throw Error("Unknown option "+key);
 }
-const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","npm-plugins","upgrade","cluster-upgrade"];
+const cases=["lifecycle","first-setup","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","npm-plugins","upgrade","cluster-upgrade"];
 assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
 assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -186,6 +186,51 @@ try {
     const port=docker("port",ctl,"8080/tcp");assert.match(port,/^127\.0\.0\.1:\d+$/);
     const response=await fetch("http://"+port+"/static/keep",{signal:AbortSignal.timeout(10000)});
     assert.equal(response.status,200);assert.equal(await response.text(),"retained");
+  });
+  await scenario("first-setup",async()=>{
+    // A first setup that did not finish is done again by the next start, whatever stopped it.
+    const setup=run+"-first-setup", boot=(volumeSet,env=["-e","INIT_CLUSTERIO_ADMIN=smoke"])=>{
+      if(containers.includes(setup)) remove(setup);
+      create(setup,report.images.controller,[...env,"-v",volumeSet+"-data:/clusterio/data","-v",volumeSet+"-tokens:/clusterio/tokens"]);
+      docker("start",setup);
+    };
+    const volumesFor=kind=>{
+      for(const suffix of ["data","tokens"]) {
+        const name=setup+"-"+kind+"-"+suffix;docker("volume","create","--label",label+"="+run,name);volumes.push(name);
+      }
+      return setup+"-"+kind;
+    };
+    // Healthy, set up once, and the admin login it wrote works.
+    const complete=async first=>{
+      await health(setup);
+      assert.match(logsOf(setup),first);
+      assert.ok(controlOn(setup,"user","list").includes("smoke"),"the admin login does not work");
+      docker("restart","-t","60",setup);await health(setup);
+      assert.equal(logsOf(setup).match(/First run detected|was not finished/g).length,1,"a finished setup was done again");
+    };
+    // The admin's name was forgotten: nothing is written, and adding it is enough.
+    const forgotten=volumesFor("forgotten");
+    boot(forgotten,[]);
+    assert.equal(await exitCodeOf(setup,"controller without an admin name"),1);
+    assert.match(logsOf(setup),/ERROR: INIT_CLUSTERIO_ADMIN is not set/);
+    boot(forgotten);await complete(/First run detected/);
+    // Killed in the last step.
+    const killed=volumesFor("killed");
+    boot(killed);
+    await until(()=>/Generating control config/.test(logsOf(setup)),"last step of the first setup");
+    docker("kill",setup);
+    boot(killed);await complete(/First run detected/);
+    // What images up to 2.1.2.r6 left behind when the name was missing: a config file and no
+    // users. A setting made there survives the repair.
+    const stuck=volumesFor("stuck"), cli='/clusterio/node_modules/.bin/clusteriocontroller --log-level error --config /clusterio/data/config-controller.json config ';
+    const prepare=run+"-stuck-volume";
+    docker("create","--name",prepare,"--label",label+"="+run,"--network","none","-v",stuck+"-data:/clusterio/data","--entrypoint","sh",report.images.controller,
+      "-c","chown clusterio:clusterio /clusterio/data && gosu clusterio "+cli+"create && gosu clusterio "+cli+"set controller.name kept-name");containers.push(prepare);
+    docker("start","-a",prepare);
+    assert.equal(JSON.parse(docker("inspect",prepare))[0].State.ExitCode,0,"could not prepare the stuck volume");
+    boot(stuck);await complete(/The first setup of this controller was not finished/);
+    assert.equal(local(setup,"controller","config","show","controller.name"),"kept-name");
+    remove(setup);
   });
   await scenario("shutdown",async()=>{
     // Changed well inside the 60s autosave interval, so only a graceful stop can persist it.

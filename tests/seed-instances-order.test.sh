@@ -474,7 +474,8 @@ else
   pass "export-data's no-result output is kept out of the seeding log"
 fi
 
-echo "=== Case 5: a folder number is not a host id ==="
+echo "=== Case 5: no token file, a host has id N ==="
+# The host with id 1 was renamed, so neither the token nor the name can pick it.
 D="$WORK/case-number"
 fixture "$D" NumberInstance
 run_seed "$D" 0 STUB_HOSTS='[{"name":"renamed by operator","id":1,"connected":true},{"name":"clusterio-host-2","id":5,"connected":true}]'

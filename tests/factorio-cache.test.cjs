@@ -126,13 +126,15 @@ test("the login is passed on, but not kept or logged", async t => {
 test("a wrong login is not held against another client", async t => {
   const client = "/get-download/2.1.25/expansion/linux64";
   for (const page of [false, true]) {
+    const arrived = Promise.withResolvers();
     const {base, asked} = await setup(t, {download: (request, response) => {
       if (!request.url.includes("wrong")) return false;
+      arrived.resolve();
       setTimeout(() => response.writeHead(page ? 302 : 403, page ? {Location: "/login"} : {}).end(), 100);
       return true;
     }});
     const wrong = [get(`${base + client}?token=wrong`), get(`${base + client}?token=wrong`)];
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await arrived.promise;
     const right = await Promise.all([1, 2].map(() => get(base + client + LOGIN)));
     for (const {response, data} of right) { assert.equal(response.status, 200); assert.ok(data.equals(archive)); }
     for (const {response} of await Promise.all(wrong)) assert.equal(response.status, page ? 200 : 403);

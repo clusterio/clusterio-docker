@@ -10,9 +10,12 @@ function nativeConfig(configPath) {
     try {
       return execFileSync(binary, ["--log-level", "error", "--config", configPath, "config", ...args],
         { encoding: "utf8", input, timeout: 30000, maxBuffer: 1048576 });
-    } catch {
+    } catch (error) {
       // Do not print execFileSync's error: it contains argv/output and may include credentials.
-      throw new Error("Native host configuration command failed; inspect the host log. Configuration was retained.");
+      // The subcommand and the field's name do not; a value goes through stdin.
+      const what = args.filter(arg => !arg.startsWith("--")).join(" ");
+      throw new Error("Native host configuration command failed: config " + what
+        + (error.code === "ETIMEDOUT" ? " did not end within 30 seconds" : " (Clusterio's message is above)") + ". Configuration was retained.");
     }
   }
   return {

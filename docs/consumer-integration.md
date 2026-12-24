@@ -365,6 +365,30 @@ the old container directories; a container's writable layer is not persistent st
 
 Nothing in the images or the Compose file performs this migration.
 
+### When the tokens volume is lost
+
+The volume holds the controller's own admin login, `config-control.json`, and the hosts' tokens.
+Only the first start writes the login. Without it the controller runs and logs
+`ERROR: the admin login … is missing`, but issues no host tokens and seeds nothing. Hosts that
+were connected before keep working, because each saved its token. To write the login again, with
+the admin's name in place of `your_username`:
+
+```bash
+docker exec --user clusterio clusterio-controller npx clusteriocontroller --config /clusterio/data/config-controller.json bootstrap create-ctl-config your_username --output /clusterio/tokens/config-control.json
+docker exec --user clusterio clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json config set ctl.controller_url http://localhost:8080/
+docker restart clusterio-controller
+```
+
+With another `CONTROLLER_HTTP_PORT`, use that port in the second command. For each host already
+registered, the controller then logs that its token file is missing. That matters only for a
+host that lost its data volume as well; the log line says what to do.
+
+### Reaching the controller from outside
+
+The web interface is plain HTTP, so logins and tokens travel unencrypted. Before you open it to
+the internet, put a reverse proxy with HTTPS in front of the controller, or use Clusterio's own
+`controller.https_port`, `controller.tls_certificate` and `controller.tls_private_key`.
+
 ## Upgrading from 2.1.1
 
 Images from `2.1.2` (first pin `2.1.2.r1`) bundle Clusterio 2.1.2. Change the tag on the

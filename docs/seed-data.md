@@ -212,6 +212,8 @@ Any valid JSON works, however it is laid out. You can copy the config of an exis
 docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.json > seed-data/hosts/clusterio-host-1/MyInstance/instance.json
 ```
 
+Windows PowerShell 5.1 garbles letters such as "ö" in the copy. PowerShell 7 and bash do not.
+
 ### Example instance.json
 
 ```json

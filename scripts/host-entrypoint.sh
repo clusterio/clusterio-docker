@@ -240,6 +240,7 @@ trap 'echo "Stopped before the host started"; exit 143' TERM INT
 if [ ! -f "$CONFIG_PATH" ]; then
     echo "Waiting for host token..."
     WAITED=0
+    # The controller writes the file on a shared volume, so the host can only look for it.
     while ! get_token >/dev/null; do
         if [ "$WAITED" -ge "$MAX_WAIT_SECONDS" ]; then
             echo "ERROR: Timed out waiting for host token after ${MAX_WAIT_SECONDS}s" >&2
@@ -307,6 +308,7 @@ while :; do
     *)  echo "ERROR: could not check this host's token with the controller (exit $check_rc)" >&2
         exit 1 ;;
     esac
+    # Neither the token file nor the controller can tell this container when it is time.
     sleep "$WAIT_INTERVAL"
 done
 trap - TERM INT

@@ -13,6 +13,15 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **Errors that say what to do.** Both images. Nothing to change on your side.
+  - A lost tokens volume: the controller names the missing admin login. How to write it again is in
+    [consumer-integration.md](docs/consumer-integration.md#when-the-tokens-volume-is-lost).
+  - A host setting that cannot be saved is named, and so is the 30-second limit if that was the cause.
+  - A failed asset export during seeding shows the reason and the command that repeats it. If the
+    host cannot be asked whether it has the game client, the log says so.
+
+## 2026-12-24
+
 - **The controller is healthy before it creates the seeded instances.** Controller image, for
   compose files without a `healthcheck` of their own for the controller, such as the example in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only

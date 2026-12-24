@@ -30,6 +30,9 @@ HOST2_PORTS=34400-34409
 FACTORIO_CLIENT_VOLUME=factorio-client-21
 ```
 
+Set `CONTROLLER_HTTP_PORT` before the cluster's first start. The controller saves it then, and a
+later change does not reach it (README, "Settings that count only on the first start").
+
 > **Direct Connect gotcha**: the game client connects to the **host-side** port
 > (`localhost:34300` for cluster B above) — not the container-internal 34100, which may belong
 > to the *other* cluster on this machine.

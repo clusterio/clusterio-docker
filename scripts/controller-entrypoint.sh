@@ -204,7 +204,10 @@ echo "Controller is ready"
 # raising HOST_COUNT issues the new host's token on the next start, and a token the
 # controller still accepts is never replaced. Hosts wait for their file.
 # Not fatal: a failure here leaves the affected hosts waiting, not the controller dead.
-if [ "$HOST_COUNT" -gt 0 ]; then
+if [ ! -f "$CONTROL_CONFIG" ]; then
+  # The setup wrote it, and nothing writes it again. Everything below needs it.
+  echo "ERROR: the admin login $CONTROL_CONFIG is missing (was the tokens volume deleted?). Without it no host gets a token, and mods and instances are not seeded. docs/consumer-integration.md, \"When the tokens volume is lost\", says how to write it again." >&2
+elif [ "$HOST_COUNT" -gt 0 ]; then
   echo "Checking tokens for $HOST_COUNT host(s)..."
   gosu clusterio node /scripts/provision-hosts.cjs "$CONTROL_CONFIG" "$TOKENS_DIR" "$HOST_COUNT" \
     || echo "ERROR: not every host has a token — the hosts named above cannot join until the next controller start succeeds in issuing one" >&2

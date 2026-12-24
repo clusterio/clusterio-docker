@@ -96,8 +96,8 @@ edit → build (tsc → dist/) → docker restart <host container>
 
 | What | Where |
 |---|---|
-| Instance-plugin log lines | controller: `/clusterio/logs/cluster/cluster-*.log` (NOT `docker logs`) |
-| Host-side log lines | host: `/clusterio/logs/host/host-*.log` |
+| Instance-plugin log lines | `docker logs` of the host and of the controller, with a `[cluster-log]` prefix (unless `CLUSTERIO_LOG_TO_STDOUT=false`); as files: controller `/clusterio/logs/cluster/cluster-*.log` |
+| Host-side log lines | `docker logs` of the host; as files: `/clusterio/logs/host/host-*.log` |
 | Engine + module Lua output | the instance's `factorio-current.log` |
 | clusterioctl access | `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json …` |
 

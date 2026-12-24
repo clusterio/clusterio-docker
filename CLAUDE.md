@@ -231,17 +231,19 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | Variable | Required | Default | Description |
 |----------|:--------:|---------|-------------|
 | `INIT_CLUSTERIO_ADMIN` | **Yes** | — | Admin username (first run only) |
-| `CONTROLLER_HTTP_PORT` | No | `8080` | Web UI / API port |
-| `CONTROLLER_PUBLIC_ADDRESS` | No | — | Public URL for external access (sets `controller.public_url`) |
+| `CONTROLLER_HTTP_PORT` | No | `8080` | Web UI / API port (saved on the first run only; the readiness loop, health check and port mapping follow the variable) |
+| `CONTROLLER_PUBLIC_ADDRESS` | No | — | Public URL for external access (sets `controller.public_url`, first run only) |
 | `HOST_COUNT` | No | `0` (standalone) / `2` (compose) | Hosts `clusterio-host-1..N` the controller issues a token for (every start) and seeding waits for |
 | `HOST_WAIT_SECONDS` | No | `75` | Seconds seeding waits for `HOST_COUNT` hosts to connect before it seeds the connected ones |
 | `SEED_RETRY_WAIT_SECONDS` | No | `1800` | Seeding exited 75 (only hosts not connected) → a background pass waits up to this long for `HOST_COUNT` hosts, then seeds. `0` turns it off; not a whole number → ERROR, no retry. It waits for all `HOST_COUNT` hosts, so one that never connects delays the other late hosts to the full wait |
 | `EXPORT_HOST` | No | `1` (compose) | Number N of the host `clusterio-host-N` with game client for export-data (not the host id). Set to `0` or empty to skip. |
-| `DEFAULT_MOD_PACK` | No | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Mod pack name for instances (created if not found; DLC auto-enabled if name contains "Space Age") |
+| `DEFAULT_MOD_PACK` | No | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Created if missing and made the default until `.seed-complete` exists. Selects the pack for seed mods on every start. |
 | `DEFAULT_FACTORIO_VERSION` | No | `2.1` | Factorio version for auto-created mod packs |
 | `FACTORIO_USERNAME` | No | — | Factorio.com username |
 | `FACTORIO_TOKEN` | No | — | Factorio.com token |
 | `CLUSTERIO_NPM_PLUGINS` | No | — | npm plugins installed at start by `install-npm-plugins.cjs`: `name[@version]`, comma or space separated. Install failure, a non-plugin package or a moved `@clusterio/*` version → exit 1. Release target only |
+| `CLUSTERIO_LOG_TO_STDOUT` | No | `true` | Mirrors the on-disk cluster log to stdout with a `[cluster-log]` prefix |
+| `CONTROLLER_STATIC_CACHE_MODE` | No | `revalidate` | `/static` cache headers; `immutable` keeps Clusterio's own |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | No | — (Clusterio: `30`) | Written to `controller.log_retention_days` before start, every boot, when set. Whole number; `0` keeps logs forever; invalid → exit 1 |
 
 ### Host
@@ -251,6 +253,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | `CONTROLLER_URL` | No | `http://clusterio-controller:8080/` | Controller address |
 | `CLUSTERIO_HOST_TOKEN` | No | Auto from shared volume | Manual token override; also decides `host.id`. Rejected by the controller → exit 1 |
 | `CLUSTERIO_NPM_PLUGINS` | No | — | As on the controller |
+| `CLUSTERIO_LOG_TO_STDOUT` | No | `true` | As on the controller |
+| `FACTORIO_PORT_RANGE` | No | From N in the name | Game port range of this host. One host only, so not in `.env` |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | No | — (Clusterio: `30`) | Written to `host.log_retention_days` before start, every boot, when set. Whole number; `0` keeps logs forever; invalid → exit 1 |
 | `FACTORIO_USERNAME` | No | — | Factorio.com username — triggers runtime game client download on first startup |
 | `FACTORIO_TOKEN` | No | — | Factorio.com token (from factorio.com/profile) |
@@ -510,7 +514,7 @@ Set `"instance.auto_start": false` to prevent auto-starting after seeding.
 ### 7. DEFAULT_MOD_PACK and DLC Mods
 **Symptom**: Instances start without DLC mods (Space Age, etc.) or export-data is missing DLC assets
 **Cause**: `DEFAULT_MOD_PACK` was set to `"Base Game 2.1"` (no DLC)
-**Fix**: Set `DEFAULT_MOD_PACK=Space Age 2.1` in controller env. If the name contains "Space Age", the entrypoint automatically enables the `space-age`, `elevated-rails`, `quality`, and `recycler` builtin mods when creating the pack (recycler is a hard dependency of space-age + quality in 2.1.x). If the name doesn't match an existing pack, it's created automatically using `DEFAULT_FACTORIO_VERSION`. The default mod pack is set during first-run seeding only; on an existing cluster set `factorio.mod_pack_id` on each instance (README, "Changing DEFAULT_MOD_PACK after first run").
+**Fix**: Until initial seeding completes, set `DEFAULT_MOD_PACK=Space Age 2.1` in the controller environment. Each retry can set the default again and create a missing pack using `DEFAULT_FACTORIO_VERSION`. When creating a 2.1 pack whose name contains "Space Age", the entrypoint enables `space-age`, `elevated-rails`, `quality` and `recycler`. Once `.seed-complete` exists, set `factorio.mod_pack_id` on each instance (README, "Changing DEFAULT_MOD_PACK after first run").
 
 ### 8. Factorio Client Credentials Must Be BuildKit Secrets, Not Build Args
 **Symptom**: `docker build --build-arg FACTORIO_CLIENT_TOKEN=… ` does not install the client; the build fails asking for secrets

@@ -13,6 +13,17 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **A default mod pack that can't be created or set no longer leaves a half set up cluster.**
+  Controller image, only while a cluster is being set up.
+  - A second mod pack of the same name was created when the controller did not answer the
+    question whether there is one. A pack is now created only when it says that there is none.
+  - A wrong `DEFAULT_FACTORIO_VERSION` was reported without the reason, and the setup was marked
+    as complete, so correcting the value did nothing. The log now has Clusterio's reason, no
+    instances are created, and the next start tries again.
+  - A pack of your own with "Space Age" in its name gets its DLC mods for Factorio 2.0 too. When
+    they can't be enabled, that is an `ERROR` and the next start tries again.
+  - When the pack could not be made the default, the container stopped without a message and
+    started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
 - **A first start of the controller that failed can be repeated.** Controller image. When
   `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
   later start failed with "no users loaded", also after the name was set. Now the setup is done

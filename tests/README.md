@@ -5,6 +5,7 @@ Fast regressions:
 ```sh
 bash tests/seed-instances-order.test.sh
 bash tests/seed-mod-versions.test.sh
+bash tests/default-mod-pack.test.sh
 bash tests/regenerate-export-guard.test.sh
 bash tests/pin-main-images.test.sh
 bash tests/release-notes.test.sh
@@ -17,6 +18,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 |---|---|---|
 | `seed-instances-order.test.sh` | `scripts/seed-instances.sh` | No instance config is pushed after `instance assign`; each seed folder's host is addressed by the id its token names; calls that never answer; no instance is created for a host that is not connected (exit 75 when that is the only failure, 1 beside any other failure) and a later run with the host connected seeds it; an existing instance with a host is skipped even when the host is offline, and one without a host is an error; an `instance list` or `host list` answer that cannot be read creates nothing |
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod |
+| `default-mod-pack.test.sh` | `scripts/default-mod-pack.sh` | A mod pack is created only when the controller lists none of that name; what is reported when it can't be found, created or set |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
@@ -94,6 +96,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | scale-out | Recreating the controller (stopped gracefully, as `docker compose up -d` does) with a raised `HOST_COUNT` issues the new host's token, keeps the existing tokens, and a second recreation does not register the host twice |
 | controller-wipe | After the controller data volume is wiped, a host started first logs that it is waiting for the controller; once the controller starts, the host logs `configuring the host again`, takes the re-issued token and its id, and keeps its saved name |
 | failures | A failed hook prevents server startup |
+| default-mod-pack | With a `DEFAULT_FACTORIO_VERSION` that Clusterio refuses, the controller becomes healthy, logs the reason and does not mark the setup as complete; with a corrected value the next start creates the mod pack, makes it the default and completes the setup; a third start creates no second one |
 | upgrade | Previous image's native CLI creates configuration on a fresh volume; candidate preserves settings and stored files and takes the id from the token |
 | cluster-upgrade | A cluster created by the previous controller and host images restarts on the candidates: the host that had connected keeps its token, its id (1 from a pre-2.1 controller, the one in its token since) and assigned instance and is the only connected host; no host is registered twice; the host that never connected keeps its token when the previous controller is Clusterio 2.1 or newer (that controller created it) and gets a new, accepted one from an older controller |
 

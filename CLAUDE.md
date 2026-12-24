@@ -37,6 +37,7 @@ clusterio-docker/
 │   ├── seed-instances.sh          # Instance creation, assignment, save upload, auto-start
 │   ├── export-host-lib.sh         # Sourced by seed-instances.sh + regenerate-export-data.sh: what counts as a headless host
 │   ├── seed-mods.sh               # Mod upload to controller
+│   ├── default-mod-pack.sh        # Sourced by controller-entrypoint.sh: finds, creates and sets the default mod pack
 │   ├── download-client.sh         # Sourced by host-entrypoint.sh: game client download (resume, 429 and refusal handling)
 │   ├── install-plugins.sh         # Sourced by both entrypoints: external plugin npm install, CLUSTERIO_NPM_PLUGINS
 │   ├── clusterio-packages.cjs     # Shared: @clusterio/* package names, npm overrides, version drift scan, peer-range rule
@@ -113,7 +114,8 @@ clusterio-docker/
 9. SEED check: FIRST_RUN=true OR .seed-complete marker missing?
    ├── NO → seed-mods.sh only (new mods), skip to step 10
    └── YES:
-       a. Set default mod pack
+       a. Default mod pack: find it, create it only when the controller lists none of that name, set it.
+          Any failure → ERROR with the reason, mods uploaded, no instances, no marker; the next start retries
        b. seed-mods.sh: upload .zip mods to controller
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
        d. Exit 0 → write .seed-complete marker to data volume

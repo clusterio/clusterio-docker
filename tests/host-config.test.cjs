@@ -3,6 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const http = require("node:http");
+const {once} = require("node:events");
+const {controllerClient} = require("../scripts/provision-hosts.cjs");
 const {hostNumber, plan, checkToken} = require("../scripts/configure-host.cjs");
 // A host token as the controller issues it; only the payload's claims matter here.
 const jwt = (id, claim="host") => "x." + Buffer.from(JSON.stringify({aud:"host",[claim]:id})).toString("base64url") + ".y";
@@ -46,9 +49,9 @@ test("fresh config: id from the token, port range from the name's number includi
   assert.equal(hostNumber("clusterio-host-01"),1);
   assert.throws(()=>hostNumber("host-99999999999999999999"), /valid host number/);
 });
-test("the pre-alpha-14 slave claim names the host id too", t => {
+test("a token without the host claim cannot replace the saved identity", t => {
   const options=fixture(t); options.env.CLUSTERIO_HOST_TOKEN=jwt(5,"slave");
-  assert.equal(plan(stored,options).get("host.id"),5);
+  assert.throws(()=>plan(stored,options), /host id.*Configuration was retained/);
 });
 test("log retention: digits are written, empty writes nothing, anything else throws", t => {
   const options=fixture(t);
@@ -81,6 +84,26 @@ test("empty optional environment values retain the existing fallback behavior", 
   assert.deepEqual([...plan(stored,options)],[]);
 });
 
+test("a proxy redirect to a successful login page never accepts a host or forwards pairing requests", async t => {
+  const paths = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url);
+    if (req.url === "/login") res.writeHead(200).end("Login");
+    else res.writeHead(302, {Location: "/login"}).end();
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  await assert.rejects(checkToken({...stored, "host.controller_url":url}), /HTTP 302/);
+  const file = fixture(t).tokenFile;
+  fs.writeFileSync(file, JSON.stringify({"ctl.controller_url":url, "ctl.controller_token":"fixture"}));
+  const client = controllerClient(file);
+  await assert.rejects(client.check(jwt(7)), /status 302/);
+  await assert.rejects(client.pair("clusterio-host-1"), /status 302/);
+  assert.deepEqual(paths, ["/api/host-pairing/check", "/api/host-pairing/check", "/api/host-pairing"]);
+});
+
 test("the token check maps the controller's answer and never waits on a URL that cannot work", async () => {
   const values = {"host.id":7, "host.controller_url":"http://controller:8080/", "host.controller_token":jwt(7)};
   const calls = [];
@@ -91,8 +114,9 @@ test("the token check maps the controller's answer and never waits on a URL that
   // A proxy in front of a controller that is down is not the controller's answer.
   for (const status of [500, 502, 503, 429]) assert.equal(await checkToken(values, answering(status)), "unreachable");
   assert.equal(await checkToken(values, async () => { throw new TypeError("fetch failed"); }), "unreachable");
-  // A controller older than Clusterio 2.1 has no such endpoint.
-  for (const status of [404, 403, 302]) assert.equal(await checkToken(values, answering(status)), "unsupported");
+  for (const status of [404, 403, 302]) {
+    await assert.rejects(checkToken(values, answering(status)), new RegExp("HTTP " + status));
+  }
   for (const url of ["clusterio-controller:8080/", "ftp://controller/", "http://bad host/", "", undefined]) {
     await assert.rejects(checkToken({...values, "host.controller_url":url}, answering(200)), /Invalid effective host.controller_url/, String(url));
   }

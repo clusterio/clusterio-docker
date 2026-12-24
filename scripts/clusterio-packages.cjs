@@ -5,6 +5,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 
+// The release installer runs before npm has installed any dependencies.
+function requireSupportedVersion(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(-[\w.]+)?$/.exec(version);
+  if (!match) throw new Error("Invalid Clusterio version");
+  const [major, minor, patch] = match.slice(1, 4).map(Number);
+  if (major > 2 || (major === 2 && minor > 1)) return;
+  if (major === 2 && minor === 1 && (patch > 1 || (patch === 1 && !match[4]))) return;
+  throw new Error("Clusterio 2.1.1 or newer is required");
+}
+
 const roles = ["controller", "host"];
 const bundled = ["global_chat", "player_sync", "player_auth", "research_sync", "statistics_exporter", "subspace_storage"];
 // Every @clusterio/* package an image can hold, whether this image installs it or not.
@@ -55,4 +65,4 @@ function satisfier(root) {
 // is unpublished source and says nothing about versions, so it rules nothing out.
 const peerExcludes = (range, version, satisfies) => !String(range).startsWith("workspace:") && !satisfies(version, String(range));
 
-module.exports = { roles, bundled, core, overrides, mismatches, satisfier, peerExcludes };
+module.exports = { requireSupportedVersion, roles, bundled, core, overrides, mismatches, satisfier, peerExcludes };

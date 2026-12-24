@@ -112,10 +112,9 @@ docker exec clusterio-controller cat /clusterio/BUILD_INFO
 
 ## Quick Start
 
-A deployment whose containers were created without the `controller-mods`, `controller-static`
-and log volumes must copy those directories into the volumes **before recreating containers**.
-Follow the [migration steps](docs/consumer-integration.md#persistent-state-and-migration).
-
+These images support **Clusterio 2.1.1 and newer**. For an existing cluster, keep the
+same volumes and bind mounts when recreating containers. See [persistent state](docs/consumer-integration.md#persistent-state)
+and [upgrading from 2.1.1](docs/consumer-integration.md#upgrading-from-211).
 
 ### Using Docker Compose (Recommended)
 
@@ -391,9 +390,9 @@ These are set at build time with `--build-arg`, or through the `docker-compose.d
 
 ## Getting Host Tokens
 
-A host from these images starts only with a token the controller accepts (a controller older
-than Clusterio 2.1, which cannot be asked, is the exception). Every time the controller
-starts, once it answers HTTP, it checks the hosts `clusterio-host-1` to
+A host starts after the controller accepts its token. An unexpected HTTP status from
+`/api/host-pairing/check` stops startup. Check the controller URL and reverse proxy.
+On every start, once it answers HTTP, the controller checks hosts `clusterio-host-1` to
 `clusterio-host-<HOST_COUNT>`. A token file the controller still accepts is kept. A missing or
 rejected one is replaced: the controller creates the host through Clusterio's host pairing
 endpoint and writes its token to the shared volume. Raising `HOST_COUNT` and recreating the
@@ -410,8 +409,7 @@ named `clusterio-host-N`, with N from 1 to `HOST_COUNT`:
 | `clusterio-host-2` | `clusterio-host-2.token` | assigned by the controller |
 | `clusterio-host-3` | `clusterio-host-3.token` | assigned by the controller |
 
-The host id is not N. On a new cluster the controller picks it at random;
-hosts of a cluster upgraded from 2.0.3 keep the ids they had. The host takes `host.id` from its
+The controller assigns host IDs. The host takes `host.id` from its
 token on every boot. N picks the token file, the default port range (`34N00-34N99`), the seed
 folder and the `EXPORT_HOST` match. Look up ids with:
 
@@ -625,7 +623,7 @@ docker compose restart prometheus
 Both images include these official plugins:
 
 - `global_chat` - Cross-server chat
-- `player_sync` - Sync player inventories and state between instances (named `inventory_sync` before Clusterio 2.0)
+- `player_sync` - Sync player inventories and state between instances
 - `player_auth` - Player authentication
 - `research_sync` - Sync research progress
 - `statistics_exporter` - Prometheus metrics
@@ -733,12 +731,11 @@ Mount a plugins directory into the containers:
 
 > **Important**: The plugins mount must NOT be read-only (`:ro`). The entrypoint runs `npm install` inside each plugin directory.
 
-> **Clusterio 2.0 plugins are ES modules.** Entrypoint paths in the plugin declaration carry
+> **Clusterio plugins are ES modules.** Entrypoint paths in the plugin declaration carry
 > the `.js` extension (`controllerEntrypoint: "controller.js"`) and each entrypoint exports a
 > default async function; class exports still load with a deprecation warning. A CommonJS
 > plugin only registers if its `plugin` export is detectable from the source
-> (`module.exports = { plugin }`). See upstream's
-> [2.0 migration guide](https://github.com/clusterio/clusterio/blob/v2.0.1/docs/devs/plugin-migration-to-2.0.md).
+> (`module.exports = { plugin }`).
 
 > **Clusterio 2.1 web modules are built with Vite** (`clusterioPlugin` from
 > `@clusterio/web_ui/vite.mjs`). A plugin whose web module was built with webpack still loads

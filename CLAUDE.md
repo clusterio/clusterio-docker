@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with th
 
 **Note**: GHCR image names include `-docker-` because the CI derives them from the repository name (`clusterio-docker`).
 
-**Clusterio version**: `release` builds are pinned to **`2.1.2`** via the `CLUSTERIO_VERSION` build arg (see Build Arguments). Bump it in both Dockerfiles to upgrade (see Release Process). `custom`/`factorio-*` branch builds compile from the bundled `clusterio/` source instead.
+**Clusterio version**: The minimum supported version for builds and upgrades is 2.1.1. `release` builds are pinned to **`2.1.2`** via the `CLUSTERIO_VERSION` build arg (see Build Arguments). Bump it in both Dockerfiles to upgrade (see Release Process). `custom`/`factorio-*` branch builds compile from the bundled `clusterio/` source instead.
 
 **Clusterio 2.x behaviour the entrypoints depend on** (the images run Node 24): plugins are ES modules with `.js` entrypoint names, ctl config keys are `ctl.*`, config files are created with an explicit `config create`, and `/metrics` needs a token — see Pitfalls #12–#14. Hosts are created by the controller, which assigns their ids, and host tokens come from the host pairing endpoint (the controller entrypoint issues them, see Host Token Issue and Check); `subspace_storage` requires its mod in the mod pack; log files older than the retention setting are deleted; `clusterioctl` has `--output json`; plugin web modules are built with Vite — see Pitfalls #15–#18. What changed with each Clusterio version is recorded in `CHANGELOG.md`.
 
@@ -50,7 +50,7 @@ clusterio-docker/
 │   ├── prometheus.yml             # Optional Prometheus scrape config (token-gated /metrics)
 │   ├── regenerate-export-data.sh  # Controller: re-runs export-data for an instance; refuses headless hosts
 │   ├── stream-logs.sh             # Sourced by both entrypoints: mirrors on-disk logs to stdout ([cluster-log])
-│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the host's connection check
+│   ├── ctl-config.cjs             # config-control.json: host-reachable copy for the host's connection check
 │   ├── check-plugin-resolution.cjs  # Used by verify-cli.cjs: shared @clusterio dependency resolution
 │   └── patches/disable-immutable-cache.js  # Controller: /static revalidation patch (CONTROLLER_STATIC_CACHE_MODE)
 ├── seed-data/                     # Example seed data (used by CI tests)
@@ -98,14 +98,14 @@ clusterio-docker/
    └── NO (first run):
        a. INIT_CLUSTERIO_ADMIN not set → ERROR, exit 1, nothing written
        b. Copy seed database files (users.json, roles.json); when completing an old setup, only missing ones
-       c. `config create` (2.0: config files are created explicitly), then configure
+       c. `config create`, then configure
           controller (port, public URL, factorio credentials), in config-controller.json.setup
        d. Bootstrap admin user (idempotent — checks if already in DB)
        e. Generate config-control.json (API token; `ctl.*` keys) → shared tokens volume
        f. Rename to config-controller.json: a setup that stops before this is done again
 4. CLUSTERIO_LOG_RETENTION_DAYS set? → write controller.log_retention_days (every boot; invalid value → exit 1)
-5. Migrate a pre-2.0 config-control.json (control.* → ctl.* keys, in place, idempotent)
-6. Static-cache patch, pre-start hooks
+5. Apply the static-cache patch
+6. Run pre-start hooks
 7. Start controller in background, wait until it answers HTTP (the controller process stops first → ERROR, exit with its status)
 8. Host tokens (every start, HOST_COUNT > 0): provision-hosts.cjs, for N in 1..HOST_COUNT
    ├── clusterio-host-N.token accepted by GET /api/host-pairing/check → keep it
@@ -154,7 +154,7 @@ clusterio-docker/
    │   ├── token file changed → back to step 7 (hooks run again), recheck
    │   └── otherwise wait for the file to change (300s in total across reconfigurations), then exit 1
    ├── no answer, or 5xx/429 → "Waiting for the controller to answer before starting the host...", keep waiting
-   ├── any other answer (a controller older than Clusterio 2.1 answers 404) → step 9
+   ├── any other HTTP status → log the status and exit 1
    └── check could not run → exit 1
    (SIGTERM during the client download in step 4 or during steps 6–8 → "Stopped before the host started", exit 143)
 9. Start the connection check in background (writes the health check's marker once the controller reports the host connected), start host (exec)
@@ -166,9 +166,8 @@ clusterio-docker/
 1. Wait for HOST_COUNT hosts, and for each host that a seed folder names other than clusterio-host-N, to
    connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
 2. Scan seed-data/hosts/<hostname>/ directories; resolve each folder to a host id:
-   the id its clusterio-host-N.token was issued for, else the only host with that name (with or without
-   a number), else id N (clusters set up before Clusterio 2.1); none, or the host list cannot be read →
-   ERROR, skip the folder
+   use the registered id in the token file, then a unique host name. If neither identifies
+   a host or the list cannot be read, log an error and skip the folder.
 3. For each instance directory:
    a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
       an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
@@ -223,7 +222,7 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 - Host names **must** follow `clusterio-host-N` pattern for automatic token loading
 - The host reads the token file named after its `HOST_NAME` (`clusterio-host-N.token`); the controller issues those files for `clusterio-host-1..HOST_COUNT` only
 - The number N is extracted via `grep -oE '[0-9]+$'`. It picks the default port range `34000 + N × 100` to `+99` (`34N00-34N99` for N 1–9; N=10 → `35000-35099`; read as decimal: `clusterio-host-01` → `34100-34199`) and the `EXPORT_HOST=N` match
-- N is **not** the host id: the id comes from the token (random on new clusters; hosts upgraded from 2.0.3 keep theirs)
+- N is **not** the host id: the id comes from the token
 - Seed data directories under `hosts/` must match hostnames exactly
 
 ## Environment Variables
@@ -445,7 +444,7 @@ git push  # → CI builds :my-feature images from the fork's branch
 
 Both images install these official plugins:
 - `global_chat` — Cross-server chat
-- `player_sync` — Sync player inventories and state (named `inventory_sync` before Clusterio 2.0; `CLUSTERIO_PLUGINS` rejects the old name)
+- `player_sync` — Sync player inventories and state
 - `player_auth` — Player authentication
 - `research_sync` — Sync research progress
 - `statistics_exporter` — Prometheus metrics
@@ -545,10 +544,10 @@ Notes: `Dockerfile.host` line 1 **must** stay `# syntax=docker/dockerfile:1` —
 **Cause**: `host.factorio_directory` points at a **direct** install (a dir with `data/` + version file). Clusterio does not download Factorio into a direct install.
 **Fix**: `host.factorio_directory` must be a **non-direct, multi-version parent**. The entrypoint sets it to `/opt/factorio` — empty by default, so Clusterio downloads the target version into a versioned subdir at runtime. An optional baked headless (`BAKE_FACTORIO_HEADLESS=true`) goes into a **subdirectory** of `/opt/factorio`, never directly into it (that would re-disable runtime download). (The game **client** path for export hosts is intentionally a direct install and does not auto-update.)
 
-### 12. Clusterio 2.0 Plugins Are ES Modules With `.js` Entrypoint Names
+### 12. Clusterio Plugins Are ES Modules With `.js` Entrypoint Names
 **Symptom**: An external plugin npm-installs and is listed, but never loads; the controller/host reports that an entrypoint module cannot be found, or that the entrypoint has no usable export
-**Cause**: Clusterio 2.0 loads plugins with `import()`. Entrypoint paths without the `.js` extension (`controllerEntrypoint: "controller"`) do not resolve, and a CommonJS `plugin` export is only detected in the `module.exports = { plugin }` form.
-**Fix**: Convert the plugin per upstream `docs/devs/plugin-migration-to-2.0.md`: `"type": "module"`, `.js` in entrypoint names, default async function entrypoints (class exports still load with a deprecation warning). `seed-data/external_plugins/ci_fixture` is the minimal example. Clusterio 2.1 additionally rejects a web module built with webpack (it must be rebuilt with Vite) — see `docs/plugin-development.md` and upstream `docs/devs/plugin-migration-to-2.1.md`.
+**Cause**: Clusterio loads plugins with `import()`. Entrypoint paths without the `.js` extension (`controllerEntrypoint: "controller"`) do not resolve, and a CommonJS `plugin` export is only detected in the `module.exports = { plugin }` form.
+**Fix**: Use `"type": "module"`, `.js` in entrypoint names, default async function entrypoints (class exports still load with a deprecation warning). `seed-data/external_plugins/ci_fixture` is the minimal example. Clusterio 2.1 additionally rejects a web module built with webpack (it must be rebuilt with Vite) — see `docs/plugin-development.md` and upstream `docs/devs/plugin-migration-to-2.1.md`.
 
 ### 13. `config set` Against a Missing Config File Fails
 **Symptom**: Any `config set`/`list`/`show` on a fresh volume fails because the config file cannot be loaded
@@ -562,7 +561,7 @@ Notes: `Dockerfile.host` line 1 **must** stay `# syntax=docker/dockerfile:1` —
 
 ### 15. Host IDs Are Not the Number in the Host Name
 **Symptom**: `clusterioctl instance assign X 1`, `host config list 1` or a script that addresses `clusterio-host-N` as host id `N` does not reach that host
-**Cause**: Clusterio 2.1 controllers assign host ids at random when the host is created. Hosts of clusters upgraded from 2.0.3 keep the ids they had. Host names are not unique in Clusterio 2.1.
+**Cause**: Clusterio 2.1 controllers assign host ids at random when the host is created. Host names are not unique in Clusterio 2.1.
 **Fix**: Look the id up (`docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json host list --output json`, or `docker exec clusterio-controller node /scripts/host-token.cjs id /clusterio/tokens/clusterio-host-N.token`) and address hosts by id; address a host by name only when one host has it.
 
 ### 16. `subspace_storage` Instances Refuse to Start Without Its Mod

@@ -386,9 +386,7 @@ if (-not $NoRestart) {
     if ($LASTEXITCODE -eq 0 -and $tokenJson) {
         try {
             $tokenConfig = $tokenJson | ConvertFrom-Json
-            # Clusterio 2.0 renamed the ctl config keys control.* -> ctl.*; accept both.
             $tokenProp = $tokenConfig.PSObject.Properties['ctl.controller_token']
-            if (-not $tokenProp) { $tokenProp = $tokenConfig.PSObject.Properties['control.controller_token'] }
             $adminToken = if ($tokenProp) { $tokenProp.Value } else { $null }
             if ($adminToken) {
                 Write-Step "🔑" "Admin Token:"

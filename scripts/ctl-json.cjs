@@ -4,7 +4,7 @@
 //   connected-hosts                 host list      -> number of connected hosts
 //   not-connected NAME...           host list      -> those of the names that no connected host has
 //   host-connected ID               host list      -> exit 0 if that host is connected
-//   resolve-host NAME [ID] [N]      host list      -> id of the host a seed folder names
+//   resolve-host NAME [ID]          host list      -> id of the host a seed folder names
 //   instance NAME FIELD             instance list  -> a field of the instance, "" if unset
 //   names                           save list      -> the names, one per line
 //   save-size NAME                  save list      -> the size of the save with that name
@@ -18,15 +18,11 @@ const queries = {
   "connected-hosts": hosts => hosts.filter(h => h.connected).length,
   "not-connected": (hosts, ...names) => names.filter(name => !hosts.some(h => h.name === name && h.connected)).join(" "),
   "host-connected": (hosts, id) => hosts.some(h => String(h.id) === id && h.connected) ? "" : undefined,
-  // Host names are not unique in Clusterio 2.1, so a name alone is not an address. Prefer the
-  // id the host's token file was issued for, then a name only one host has, then the pre-2.1
-  // convention that clusterio-host-N has id N.
-  "resolve-host": (hosts, name, tokenId, number) => {
+  // Prefer a registered token id. A name alone is only safe if exactly one host has it.
+  "resolve-host": (hosts, name, tokenId) => {
     if (tokenId && hosts.some(h => String(h.id) === tokenId)) return tokenId;
     const named = hosts.filter(h => h.name === name);
-    if (named.length === 1) return named[0].id;
-    if (number && hosts.some(h => String(h.id) === number)) return number;
-    return undefined;
+    return named.length === 1 ? named[0].id : undefined;
   },
   "instance": (instances, name, field) => {
     const instance = instances.find(i => i.name === name);

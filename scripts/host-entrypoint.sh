@@ -167,8 +167,6 @@ wait_until_connected() {
         fi
         sleep 5
     done
-    # Derive a copy with Clusterio 2.0 key names (ctl.*; control.* from an alpha image
-    # is renamed until the controller migrates the shared file) and a host-reachable URL.
     if ! node /scripts/ctl-config.cjs derive "$CONTROL_CONFIG" "$CHECK_CTL_CONFIG" "$CHECK_CONTROLLER_URL" 2>/dev/null; then
         check_log "could not derive a host-reachable control config — skipping"
         return 0
@@ -244,9 +242,8 @@ configure_host
 # Token check (Clusterio 2.1). A host started with a token the controller rejects does not
 # exit: it asks to join the cluster again and waits for someone to approve it, and it never
 # rereads its token file. So ask the controller first. A rejected token usually means the
-# controller is about to re-issue this host's token file (its data volume was wiped, or
-# the host never connected before an upgrade from 2.0): wait for the file to change and
-# configure again. Hosts start as soon as the controller answers HTTP, which is before it
+# controller is about to re-issue this host's token file after a controller data wipe.
+# Wait for a new file and configure again. The controller can answer HTTP before it
 # has issued tokens. Pre-start hooks run again after each new token.
 WAITED=0
 UNREACHABLE=0
@@ -280,9 +277,6 @@ while :; do
             echo "Waiting for the controller to answer before starting the host..."
         fi
         UNREACHABLE=$((UNREACHABLE + WAIT_INTERVAL)) ;;
-    5)  # A controller older than 2.1 has no check endpoint, and it does not need one.
-        echo "The controller did not say whether it accepts this host's token (older than Clusterio 2.1?) — starting the host anyway"
-        break ;;
     *)  echo "ERROR: could not check this host's token with the controller (exit $check_rc)" >&2
         exit 1 ;;
     esac

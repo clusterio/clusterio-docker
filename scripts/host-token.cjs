@@ -1,5 +1,5 @@
 // Host identity comes from the host token. Since Clusterio 2.1 the controller assigns host
-// ids, and the id a token was issued for is its `host` claim (`slave` before alpha 14).
+// ids, and the id a token was issued for is its `host` claim.
 // The signature is not checked here: only the controller can do that.
 //   id FILE   print the host id the token in FILE was issued for
 "use strict";
@@ -10,7 +10,7 @@ function tokenHostId(token) {
   let id;
   try {
     const claims = JSON.parse(Buffer.from(parts[1] ?? "", "base64url").toString("utf8"));
-    id = claims.host ?? claims.slave;
+    id = claims.host;
   } catch { /* reported below */ }
   if (parts.length !== 3 || !Number.isSafeInteger(id) || id < 0 || id > 2147483647)
     throw new Error("Host token does not name a host id");

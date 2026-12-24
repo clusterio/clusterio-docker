@@ -159,22 +159,18 @@ wait_for_hosts() {
 }
 
 # ---------------------------------------------------------------------------
-# resolve_host_id <host-name> <host-number>
-# Prints the id clusterioctl addresses a seed folder's host by. Since Clusterio 2.1
-# the controller picks host ids and host names need not be unique, so the folder
-# name alone is not an address: the id the host's token file was issued for wins,
-# then a host only that one has the name, then id N for clusterio-host-N (clusters
-# set up before 2.1). Returns 1 when none of these names a registered host, 2 when
-# the controller did not list its hosts.
+# resolve_host_id <host-name>
+# Use the token's registered id or a unique host name. The folder number only
+# selects the export host. Return 1 for no match, 2 for an unreadable host list.
 # ---------------------------------------------------------------------------
 resolve_host_id() {
-  local name="$1" number="$2" token_id="" hosts
+  local name="$1" token_id="" hosts
   if [ -f "$TOKENS_DIR/$name.token" ]; then
     token_id=$(node "$SCRIPT_LIB_DIR/host-token.cjs" id "$TOKENS_DIR/$name.token" 2>/dev/null) || token_id=""
   fi
   hosts=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error host list --output json \
     --config "$CONTROL_CONFIG" 2>/dev/null) || return 2
-  node "$SCRIPT_LIB_DIR/ctl-json.cjs" resolve-host "$name" "$token_id" "$number" <<<"$hosts" 2>/dev/null
+  node "$SCRIPT_LIB_DIR/ctl-json.cjs" resolve-host "$name" "$token_id" <<<"$hosts" 2>/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -565,7 +561,7 @@ for host_dir in "$SEED_DATA_DIR/hosts"/*/; do
   host_number=$(grep -oE '[0-9]+$' <<<"$host_name" | sed -E 's/^0+([0-9])/\1/' || true)
 
   resolve_rc=0
-  host_id=$(resolve_host_id "$host_name" "$host_number") || resolve_rc=$?
+  host_id=$(resolve_host_id "$host_name") || resolve_rc=$?
   if [ "$resolve_rc" -ne 0 ]; then
     if [ "$resolve_rc" -eq 2 ]; then
       echo "  ERROR: could not list the controller's hosts, so seed folder '$host_name' has no host to go to. Skipping its instances." >&2

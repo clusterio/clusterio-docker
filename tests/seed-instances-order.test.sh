@@ -6,7 +6,7 @@
 # instance.json however it is written; continues with an instance that an earlier run left
 # unfinished;
 # addresses each seed folder's host by the id its token names (falling back to the
-# host's name, then id N), gives up at once on a start the controller refuses for
+# host's name only when unique), gives up at once on a start the controller refuses for
 # missing plugin mods, creates no instance for a host that is not connected (exit 75 when
 # that is the only failure) and seeds it on a later run, skips an existing instance that
 # has a host, reports one without a host as a failure, and creates nothing from an
@@ -312,7 +312,7 @@ echo '{"instance.auto_start": false}' > "$WORK/seed-data/hosts/clusterio-host-1/
 
 echo '{}' > "$WORK/config-control.json"
 
-# A cluster set up before Clusterio 2.1: clusterio-host-1 has id 1. No token file.
+# No token file. A unique registered host name resolves the seed folder.
 UPGRADED_HOSTS='[{"version":"2.1.1","name":"clusterio-host-1","id":1,"connected":true,"tokenValidAfter":0,"isDeleted":false}]'
 
 run_log="$WORK/run.out"
@@ -517,10 +517,11 @@ echo "=== Case 5: no token file, a host has id N ==="
 D="$WORK/case-number"
 fixture "$D" NumberInstance
 run_seed "$D" 0 STUB_HOSTS='[{"name":"renamed by operator","id":1,"connected":true},{"name":"clusterio-host-2","id":5,"connected":true}]'
-if [ "$run_rc" -eq 0 ] && grep -qE "instance assign NumberInstance 1( |\$)" "$D/calls.log"; then
-  pass "clusterio-host-1 falls back to the host with id 1"
+if [ "$run_rc" -eq 1 ] && grep -qF "no registered host matches seed folder 'clusterio-host-1'" "$D/run.out" \
+   && ! grep -qF "instance create" "$D/calls.log"; then
+  pass "a different host with id 1 never gets the instances of clusterio-host-1"
 else
-  fail "NumberInstance was not assigned to host id 1 (exit $run_rc)"; dump_run "$D"
+  fail "the folder number was treated as a host id (exit $run_rc)"; dump_run "$D"
 fi
 
 echo "=== Case 6: no registered host matches the folder ==="

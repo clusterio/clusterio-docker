@@ -135,20 +135,23 @@ function effective(configPath) {
 //   rejected     401: revoked, issued by another controller, or its host was never created
 //   unreachable  no answer, or an answer that is not the controller's (5xx/429 from a proxy
 //                in front of a controller that is down): worth waiting for
-//   unsupported  anything else; a controller older than 2.1 answers 404
-// An invalid URL throws instead: waiting cannot fix it.
+// An invalid URL or unexpected HTTP status stops startup.
 async function checkToken(values, request = fetch) {
   const { url } = effectiveValues(values);
   let response;
   try {
     response = await request(new URL("api/host-pairing/check", url),
-      { headers: { Authorization: "Bearer " + values["host.controller_token"] }, signal: AbortSignal.timeout(10000) });
+      { headers: { Authorization: "Bearer " + values["host.controller_token"] },
+        redirect: "manual", signal: AbortSignal.timeout(10000) });
   } catch { return "unreachable"; }
   if (response.status >= 500 || response.status === 429) return "unreachable";
-  return { 200: "accepted", 401: "rejected" }[response.status] ?? "unsupported";
+  if (response.status === 200) return "accepted";
+  if (response.status === 401) return "rejected";
+  throw new Error("Host pairing check returned HTTP " + response.status
+    + ". Check the controller URL and proxy settings. Clusterio 2.1.1 or newer is required.");
 }
 const check = (configPath, request) => checkToken(nativeConfig(configPath).read(), request);
-const checkExitCodes = { accepted: 0, rejected: 3, unreachable: 4, unsupported: 5 };
+const checkExitCodes = { accepted: 0, rejected: 3, unreachable: 4 };
 module.exports = { nativeConfig, hostNumber, plan, reconcile, applyChanges, effective, check, checkToken };
 if (require.main === module) {
   try {

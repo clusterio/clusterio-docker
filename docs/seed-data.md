@@ -160,11 +160,11 @@ The folder name **must exactly match** the container hostname:
 The folder name is not a host id: since Clusterio 2.1 the controller assigns host ids. Seeding
 resolves each folder to the host it assigns instances to, in this order:
 
-1. the id the folder's token file (`/clusterio/tokens/<folder>.token`) was issued for, if that host is registered;
-2. the only registered host with that name;
-3. id N for `clusterio-host-N` (hosts of clusters set up before Clusterio 2.1).
+1. The ID in `/clusterio/tokens/<folder>.token`, if that host is registered.
+2. The only registered host with that name.
 
-If none matches, seeding logs `ERROR: no registered host matches seed folder '…'` and skips
+If the name is missing or ambiguous and the token cannot identify a registered host,
+seeding logs `ERROR: no registered host matches seed folder '…'` and skips
 that folder's instances. If the controller's host list cannot be read, it logs
 `ERROR: could not list the controller's hosts, so seed folder '…' has no host to go to` and
 skips them too. The number N in the folder name is still what `EXPORT_HOST` matches.

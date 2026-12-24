@@ -22,6 +22,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
+| `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
 | `client-cache.test.cjs` | `scripts/download-client.sh`, example seeds | Stable selection, cache reuse, version pins, offline startup, side-by-side updates and retry after a mismatched archive |
@@ -100,8 +101,8 @@ Real host tokens reach containers through the docker client's environment, not a
 | failures | A failed hook prevents server startup |
 | refused-mod | A damaged seed mod is reported with Clusterio's reason, stays out of the mod pack and keeps the setup from being marked as complete; with the file removed, the next start completes it |
 | default-mod-pack | With a `DEFAULT_FACTORIO_VERSION` that Clusterio refuses, the controller becomes healthy, logs the reason and does not mark the setup as complete; with a corrected value the next start creates the mod pack, makes it the default and completes the setup; a third start creates no second one |
-| upgrade | Previous image's native CLI creates configuration on a fresh volume; candidate preserves settings and stored files and takes the id from the token |
-| cluster-upgrade | A cluster created by the previous controller and host images restarts on the candidates: the host that had connected keeps its token, its id (1 from a pre-2.1 controller, the one in its token since) and assigned instance and is the only connected host; no host is registered twice; the host that never connected keeps its token when the previous controller is Clusterio 2.1 or newer (that controller created it) and gets a new, accepted one from an older controller |
+| upgrade | The previous image (Clusterio 2.1.1 or newer) writes configuration with a stale host ID using its native CLI. The candidate must use the ID from the token and preserve the other settings and stored files |
+| cluster-upgrade | A cluster created by the previous controller and host images (Clusterio 2.1.1 or newer) restarts on the candidates. Both hosts keep their tokens, including the host that never connected. The connected host retains its ID and instance assignment. No host is registered twice. |
 
 The all-cases run also invokes `native-host-config.cjs` inside the host image. It checks
 real CLI reads/writes, invalid numeric writes that return exit code zero, and unreadable

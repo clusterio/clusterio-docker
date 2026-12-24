@@ -210,9 +210,15 @@ saves. **Reuse the original mount. No volume rename or data transfer is needed.*
    use the same source directory. If there is no match, stop here and recover the data from
    the old container before replacing it.
 2. Stop the old host with `docker stop -t 120 OLD_HOST`. Check that it finished saving.
-   Back up the data to a new, private directory with `docker cp OLD_HOST:/clusterio/data ./host-backup`.
-   Verify the config and saves in the backup. The config contains a token.
-   Back up any custom storage outside that directory separately.
+   In a new, private directory, save a tar archive. This preserves Linux symlinks even on
+   Windows. Use Bash or PowerShell 7.4 or newer for binary redirection.
+   ```bash
+   docker cp OLD_HOST:/clusterio/data - > host-backup.tar
+   tar -tf host-backup.tar
+   ```
+   Check both commands succeeded and verify the config and latest saves in the archive.
+   Keep it private because the config contains a token. Back up custom storage outside
+   `/clusterio/data` separately.
 3. Keep the old container stopped. Use `docker create` in place of `docker run -d`, give the
    replacement a free container name and keep the original `HOST_NAME`, credentials, port
    mappings and data mount. Run the inspection above on the new container. If the volume

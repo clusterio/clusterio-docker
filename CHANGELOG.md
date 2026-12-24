@@ -13,6 +13,24 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+Controller image, first setup of a cluster from `seed-data`:
+
+- **Every setting in `instance.json` is applied.** Only settings at the start of a line of their
+  own were found, so a file on one line was ignored, and the instance started without its
+  password and visibility. A file that is not valid JSON is now an `ERROR`, and nothing is
+  created for it.
+- **A setting that Clusterio refuses is an `ERROR` with its reason, and the instance does not
+  start without it.** It was a warning without a reason. Settings of plugins that the cluster
+  does not have stay a warning.
+- **A save that did not arrive is uploaded by the next start.** That start used to skip the
+  instance and report the setup as complete, and the instance could start on a new map. It does
+  not start until its saves are there. Seeding never uploads to an instance that somebody has
+  started or given a save.
+- **After an error, correct the file and restart the controller.** Seeding continues with
+  instances that it had begun, noted in `/clusterio/data/.seed-unfinished`.
+- **A folder in `seed-data/hosts` can have the name of any host,** also one without a number. A
+  folder that matches no host is now an `ERROR` instead of a skipped one.
+
 - **A seed mod that can't be uploaded stays out of the default mod pack.** Controller image. It
   was added all the same, on every start, and an instance starts only if the controller has every
   mod of its pack. An entry that is in your mod pack already stays there: remove it in the web UI.

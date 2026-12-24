@@ -33,6 +33,7 @@ clusterio-docker/
 │   ├── host-entrypoint.sh         # Host startup: token loading, config, token check
 │   ├── provision-hosts.cjs        # Controller: issues clusterio-host-1..HOST_COUNT tokens via the host pairing endpoint
 │   ├── host-token.cjs             # Both images: prints the host id a token was issued for
+│   ├── instance-config.cjs        # Controller: reads a seeded instance.json for seed-instances.sh
 │   ├── ctl-json.cjs               # Both images: answers questions about `clusterioctl --output json` results (no jq)
 │   ├── seed-instances.sh          # Instance creation, assignment, save upload, auto-start
 │   ├── export-host-lib.sh         # Sourced by seed-instances.sh + regenerate-export-data.sh: what counts as a headless host
@@ -161,21 +162,29 @@ clusterio-docker/
 ### Seeding Flow (`seed-instances.sh`)
 
 ```
-1. Wait for all expected hosts to connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
+1. Wait for HOST_COUNT hosts, and for each host that a seed folder names other than clusterio-host-N, to
+   connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
 2. Scan seed-data/hosts/<hostname>/ directories; resolve each folder to a host id:
-   the id its clusterio-host-N.token was issued for, else the only host with that name, else id N
-   (clusters set up before Clusterio 2.1); none, or the host list cannot be read → ERROR, skip the folder
+   the id its clusterio-host-N.token was issued for, else the only host with that name (with or without
+   a number), else id N (clusters set up before Clusterio 2.1); none, or the host list cannot be read →
+   ERROR, skip the folder
 3. For each instance directory:
    a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
       an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
-      changed; the list cannot be read → ERROR, the instance is not created
-   b. Host check (`host list --output json`): host not connected → WARNING, not created, counted as a
-      deferral; the list cannot be read → ERROR, not created. Otherwise create instance via clusterioctl
-   c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned
+      changed; the list cannot be read → ERROR, the instance is not created. One noted in
+      /clusterio/data/.seed-unfinished/ for this host folder is continued instead, at the first step
+      that is not done. A missing save is uploaded only if the instance was never started and has no
+      save but seeding's own, and settings only if it was never started; otherwise WARNING, left alone
+   b. instance.json read by instance-config.cjs: unusable → ERROR, nothing created. Host check (`host list
+      --output json`): host not connected → WARNING, not created, counted as a deferral; the list cannot be
+      read → ERROR, not created. Otherwise note it as unfinished and create it via clusterioctl
+   c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned.
+      A refused setting → ERROR, stop here; one of a plugin the cluster lacks → WARNING, go on
    d. Assign to the resolved host id
-   e. Upload .zip save files
+   e. Upload .zip save files, then set instance.auto_start (last, so that no host starts it without its
+      saves). Saves are uploaded in order, and the first that does not arrive → ERROR, stop here
    f. Start instance (unless instance.auto_start=false); a mod pack lacking a plugin's required mods
-      stops the retries and prints the controller's error
+      stops the retries and prints the controller's error. Then remove the note, also after a failed start
 4. Exit 0 without failures; 75 when every failure is a deferral; 1 otherwise
 ```
 
@@ -193,7 +202,7 @@ clusterio-docker/
 | Admin user creation | ✅ | `grep` check in users.json |
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
-| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host |
+| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host; an unfinished one is continued (`.seed-unfinished/`) |
 | Mod upload | ✅ | Uploaded again on every start; Clusterio replaces the file. A failed upload is an ERROR with the reason |
 | Mod pack membership | ✅ | `--add-mods` sets the version of a mod that is already in the pack; a mod with a failed upload is left out |
 | API seeding block | ✅ | `.seed-complete` marker file |

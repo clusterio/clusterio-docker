@@ -473,10 +473,11 @@ else
 fi
 if grep -qF "instance export-data TokenInstance" "$D/calls.log" \
    && grep -qE "host config list 933475968( |\$)" "$D/calls.log" \
+   && grep -qFx "        /scripts/regenerate-export-data.sh TokenInstance" "$D/run.out" \
    && grep -qF "NOTE: host clusterio-host-1 (id 933475968) looks headless" "$D/run.out"; then
-  pass "EXPORT_HOST=1 exports from clusterio-host-1 and checks that host's directory by its id"
+  pass "EXPORT_HOST=1 checks the host by id and names its instance in the headless retry command"
 else
-  fail "the export host was not matched by number or not checked by id"; dump_run "$D"
+  fail "wrong export host, directory check or headless retry command"; dump_run "$D"
 fi
 if grep -qF "Command ran successfully" "$D/run.out"; then
   fail "clusterioctl's 'Command ran successfully' reached the seeding log"; dump_run "$D"
@@ -489,9 +490,9 @@ fi
 export_case() {
   local what="$1" expected="$2"; shift 2
   D="$WORK/case-export"
-  fixture "$D" ExportInstance
+  fixture "$D" 'Export&Instance'
   run_seed "$D" 0 EXPORT_HOST=1 STUB_HOSTS="$UPGRADED_HOSTS" "$@"
-  if [ "$run_rc" -eq 0 ] && grep -qF "$expected" "$D/run.out" && grep -qF "'ExportInstance' is running" "$D/run.out"; then
+  if [ "$run_rc" -eq 0 ] && grep -qF "$expected" "$D/run.out" && grep -qF "'Export&Instance' is running" "$D/run.out"; then
     pass "$what"
   else
     fail "$what: expected '$expected' and a running instance (exit $run_rc)"; dump_run "$D"
@@ -499,8 +500,8 @@ export_case() {
 }
 export_case "a failed export is reported with its reason" \
   "WARNING: export-data failed: [error] Factorio exited with 1" STUB_EXPORT_FAIL=1 STUB_EXPORT_ERR="[error] Factorio exited with 1"
-if grep -qF "then run /scripts/regenerate-export-data.sh in the controller" "$D/run.out"; then
-  pass "a failed export names the command that repeats it"
+if grep -qFx '        /scripts/regenerate-export-data.sh Export\&Instance' "$D/run.out"; then
+  pass "a failed export prints a runnable command with the instance name escaped for Bash"
 else
   fail "a failed export does not say how to repeat it"; dump_run "$D"
 fi

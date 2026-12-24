@@ -468,7 +468,9 @@ seed_instance() {
        && [ "$host_number" = "$EXPORT_HOST" ] \
        && [ "${_EXPORT_DONE:-}" != "true" ]; then
       echo "      Exporting game data ($host_label is the designated export host; waits up to ${CTL_TRANSFER_TIMEOUT}s)..."
-      local _export_rc=0
+      local _export_rc=0 _retry_cmd
+      # The instance name comes from a directory and can contain spaces or shell operators.
+      printf -v _retry_cmd '/scripts/regenerate-export-data.sh %q' "$instance_name"
       ctl_run "$CTL_TRANSFER_TIMEOUT" instance export-data "$instance_name" || _export_rc=$?
       if [ "$_export_rc" -eq 0 ]; then
         echo "      Export-data complete."
@@ -479,7 +481,8 @@ seed_instance() {
         if ! _export_host_dir=$(host_factorio_dir "$host_id" "$CONTROL_CONFIG"); then
           echo "      NOTE: could not ask $host_label for its Factorio directory, so it is not known whether icons were exported. Its log says so (docs/asset-export.md)."
         elif [ "$_export_host_dir" = "$HEADLESS_FACTORIO_DIR" ]; then
-          echo "      NOTE: $host_label looks headless (its Factorio directory is $HEADLESS_FACTORIO_DIR, used when no game client is installed) — prototypes, locale and settings were exported, but no icons were (the host's log says why). Install the client on this host, then run /scripts/regenerate-export-data.sh (docs/asset-export.md)."
+          echo "      NOTE: $host_label looks headless (its Factorio directory is $HEADLESS_FACTORIO_DIR, used when no game client is installed) — prototypes, locale and settings were exported, but no icons were (the host's log says why). Install the client on this host, then run this in the controller's Bash shell (docs/asset-export.md)"
+          echo "        $_retry_cmd"
         fi
       else
         local _export_err="${CTL_ERR:-clusterioctl exited $_export_rc without a message}"
@@ -488,7 +491,8 @@ seed_instance() {
           _export_err="no answer within ${CTL_TRANSFER_TIMEOUT}s; the host may still be exporting"
         fi
         echo "      WARNING: export-data failed: $_export_err" >&2
-        echo "        Check the log of $host_label, then run /scripts/regenerate-export-data.sh in the controller (docs/asset-export.md)" >&2
+        echo "        Check the log of $host_label, then run this in the controller's Bash shell (docs/asset-export.md)" >&2
+        echo "        $_retry_cmd" >&2
       fi
       _EXPORT_DONE=true
     fi

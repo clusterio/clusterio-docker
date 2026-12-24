@@ -17,8 +17,9 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   - A lost tokens volume: the controller names the missing admin login. How to write it again is in
     [consumer-integration.md](docs/consumer-integration.md#when-the-tokens-volume-is-lost).
   - A host setting that cannot be saved is named, and so is the 30-second limit if that was the cause.
-  - A failed asset export during seeding shows the reason and the command that repeats it. If the
-    host cannot be asked whether it has the game client, the log says so.
+  - A failed asset export during seeding shows the reason. Both a failure and an export without
+    icons on a headless host print the retry command with the instance name. If the host cannot
+    be asked whether it has the game client, the log says so.
 
 ## 2026-12-24
 

@@ -820,9 +820,9 @@ jobs:
               || { echo "FAIL: $h did not report its connection"; docker logs --since "$RESTARTED_AT" "$h" 2>&1 | tail -30; exit 1; }
             # The check works with a copy of the cluster-admin login on the host's persistent
             # data volume. It must be gone once the check has finished.
-            docker exec "$h" sh -c 'ls /clusterio/data/.connection-check-control.json* /clusterio/data/.guard-control.json* 2>/dev/null' \
-              && { echo "FAIL: $h still holds a copy of the admin login"; exit 1; } \
-              || echo "PASS: $h holds no copy of the admin login"
+            LEFT=$(docker exec "$h" find /clusterio/data -maxdepth 1 -name '.*-control.json*')
+            [ -z "$LEFT" ] && echo "PASS: $h holds no copy of the admin login" \
+              || { echo "FAIL: $h still holds a copy of the admin login: $LEFT"; exit 1; }
           done
 
           echo "=== Each auto-start game starts once after a restart, with its plugins ==="

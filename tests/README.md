@@ -95,6 +95,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | host-wipe | A host whose data volume is wiped comes back with the same id from its token file, is not registered as a new host, is connected, and its (save-less) instance stays assigned |
 | scale-out | Recreating the controller (stopped gracefully, as `docker compose up -d` does) with a raised `HOST_COUNT` issues the new host's token, keeps the existing tokens, and a second recreation does not register the host twice |
 | controller-wipe | After the controller data volume is wiped, a host started first logs that it is waiting for the controller; once the controller starts, the host logs `configuring the host again`, takes the re-issued token and its id, and keeps its saved name |
+| seeded-hosts-later | With the image's own health check, the controller is healthy before it has seeded an instance; a host started only then is waited for, and the first seeding pass creates and assigns its instance |
 | failures | A failed hook prevents server startup |
 | refused-mod | A damaged seed mod is reported with Clusterio's reason, stays out of the mod pack and keeps the setup from being marked as complete; with the file removed, the next start completes it |
 | default-mod-pack | With a `DEFAULT_FACTORIO_VERSION` that Clusterio refuses, the controller becomes healthy, logs the reason and does not mark the setup as complete; with a corrected value the next start creates the mod pack, makes it the default and completes the setup; a third start creates no second one |

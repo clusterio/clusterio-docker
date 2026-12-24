@@ -130,10 +130,9 @@ COPY --chmod=755 scripts/regenerate-export-data.sh /scripts/regenerate-export-da
 COPY scripts/patches/disable-immutable-cache.js /scripts/patches/disable-immutable-cache.js
 COPY --chmod=755 scripts/controller-entrypoint.sh /controller-entrypoint.sh
 
-# Honest readiness (#20): HTTP up AND the entrypoint reached steady state
-# (the first seeding pass has ended) — kills the "healthy while seeding is mid-flight" class
-# that forced consumers to run `up -d` twice. start-period covers first-run
-# seeding (mod uploads etc.).
+# Honest readiness (#20): HTTP up AND the entrypoint has everything ready that a host needs:
+# host tokens, default mod pack and seed mods. Seeding the instances comes after that, because
+# it waits for the hosts. start-period covers the first setup (plugin installs, mod uploads).
 HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=6 \
   CMD sh -c 'curl -sf http://localhost:${CONTROLLER_HTTP_PORT:-8080}/ >/dev/null && [ -f /clusterio/data/.seed-healthy ]' || exit 1
 

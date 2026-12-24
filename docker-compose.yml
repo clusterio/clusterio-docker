@@ -72,12 +72,15 @@ services:
       - clusterio-net
     restart: unless-stopped
     stop_grace_period: 30s
+    # Healthy as soon as the controller answers. The image's own check also waits for the seed
+    # mods to be uploaded; with many or large ones that can take longer than Compose waits
+    # before it gives up on the hosts.
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:${CONTROLLER_HTTP_PORT:-8080}/"]
       interval: 10s
       timeout: 3s
       retries: 6
-      start_period: 30s
+      start_period: 90s   # plugins are installed before the controller answers
 
   # -------------------------------------------------------------------------
   # Host 1 - Port range 34100-34199 - Full game client (graphical asset export)

@@ -16,7 +16,7 @@ for(let i=0;i<flags.length;i++) {
     options[key.slice(2)]=flags[++i];
   } else throw Error("Unknown option "+key);
 }
-const cases=["lifecycle","first-setup","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","default-mod-pack","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
+const cases=["lifecycle","first-setup","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","seeded-hosts-later","failures","default-mod-pack","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
 assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
 assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -388,6 +388,27 @@ try {
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(token(1))));
     assert.equal(local(host,"host","config","show","host.name"),"persisted-operator-name");
     assert.match(logsOf(host),/configuring the host again/,"the host did not take the re-issued token file");
+  });
+  await scenario("seeded-hosts-later",async()=>{
+    // The layout of docs/consumer-integration.md: the host starts once the image's own health
+    // check says that the controller is ready, and seeding needs that host.
+    const name=run+"-seeded", seeds=join(directory,"seed-data");
+    mkdirSync(join(seeds,"hosts","clusterio-host-1","Seeded"),{recursive:true});
+    writeFileSync(join(seeds,"hosts","clusterio-host-1","Seeded","instance.json"),'{\n\t"instance.auto_start": false\n}\n');
+    for(const suffix of ["data","tokens","host-data"]) {docker("volume","create","--label",label+"="+run,name+"-"+suffix);volumes.push(name+"-"+suffix);}
+    create(name,report.images.controller,["--network-alias","seeded-controller","-e","INIT_CLUSTERIO_ADMIN=smoke","-e","HOST_COUNT=1","-e","EXPORT_HOST=0","-e","HOST_WAIT_SECONDS=300",
+      "-v",seeds+":/clusterio/seed-data:ro","-v",name+"-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens"]);
+    docker("start",name);await health(name);
+    assert.doesNotMatch(logsOf(name),/connected after waiting/,"the controller became healthy only after it had given up on its host");
+    create(name+"-host",report.images.host,["-e","HOST_NAME=clusterio-host-1","-e","CONTROLLER_URL=http://seeded-controller:8080/",
+      "-v",name+"-host-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens:ro"]);
+    docker("start",name+"-host");
+    await until(()=>docker("exec",name,"sh","-c","[ -e /clusterio/data/.seed-complete ] && echo yes || echo no")==="yes","seeding with the host that was started later");
+    const [instance]=JSON.parse(controlOn(name,"instance","list","--output","json"));
+    assert.equal(instance.name,"Seeded");assert.equal(instance.assignedHost,hostIdOf(token(1,name)));
+    assert.match(logsOf(name),/All hosts connected/);
+    assert.doesNotMatch(logsOf(name),/Seeding continues in the background/,"the first pass did not wait long enough for the host");
+    remove(name+"-host");remove(name);
   });
   await scenario("failures",async()=>{
     const name=run+"-bad-hook";

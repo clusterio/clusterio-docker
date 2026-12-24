@@ -135,11 +135,12 @@ On **first run** (no `config-controller.json` exists) or if a previous first run
 7. If `EXPORT_HOST` is set and matches the number N in the folder name `clusterio-host-N`, `export-data` runs once before starting the first instance on that host (requires game client)
 8. Instances are **started automatically** by default (override with `instance.auto_start: false` in `instance.json`)
 
+The controller is healthy before this begins, so hosts that wait for it can start.
 Seeding first waits up to `HOST_WAIT_SECONDS` (default 75) for `HOST_COUNT` hosts to connect,
 and for each host with a name of its own that has a folder in `seed-data/hosts`.
 A host that is still not connected when its instances come up (one that downloads the game
-client first takes minutes) gets no instance yet. When those are the only failures, the
-controller becomes healthy and seeding runs once more in the background: it waits up to
+client first takes minutes) gets no instance yet. When those are the only failures,
+seeding runs once more in the background: it waits up to
 `SEED_RETRY_WAIT_SECONDS` (default 1800, `0` turns this off) for `HOST_COUNT` hosts, seeds
 the instances of the hosts that are connected then, and writes `.seed-complete` if nothing
 failed. The wait ends only when all `HOST_COUNT` hosts are connected, so one host that

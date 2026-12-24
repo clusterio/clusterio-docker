@@ -224,24 +224,29 @@ upload_saves() {
 }
 
 # ---------------------------------------------------------------------------
-# saves_are_ours <instance>
-# For an unfinished instance of an earlier run. Returns 0 when every save it has came from
-# seeding, and notes the ones that arrived without being noted (Clusterio gives a save its name
-# once it is complete); 1 when it has another save, 2 when the saves can't be listed.
-# A save uploaded now would be the newest one, which is the one an instance loads: uploading
-# into an instance that somebody has played on would bring back the old world.
+# check_saves <instance> <instance folder>
+# For an unfinished instance of an earlier run. Notes the saves that arrived without being noted
+# (Clusterio gives a save its name once it is complete). Sets SAVE_MISSING when one still has to
+# be uploaded and OTHER_SAVE when the instance has a save that is not seeding's. Returns 1 when
+# its saves can't be listed.
 # ---------------------------------------------------------------------------
-saves_are_ours() {
-  local instance_name="$1" list name names
+check_saves() {
+  local instance_name="$1" instance_dir="$2" list names name save_file
+  SAVE_MISSING=false OTHER_SAVE=false
   list=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance save list "$instance_name" --output json \
-    --config "$CONTROL_CONFIG" 2>/dev/null) || return 2
-  names=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" names <<<"$list" 2>/dev/null) || return 2
+    --config "$CONTROL_CONFIG" 2>/dev/null) || return 1
+  names=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" names <<<"$list" 2>/dev/null) || return 1
   while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    if save_has_state "$instance_name" uploaded "$name"; then continue; fi
-    save_has_state "$instance_name" uploading "$name" || return 1
-    note_save "$instance_name" uploaded "$name"
+    if [ -z "$name" ] || save_has_state "$instance_name" uploaded "$name"; then continue; fi
+    if save_has_state "$instance_name" uploading "$name"; then
+      note_save "$instance_name" uploaded "$name"
+    else
+      OTHER_SAVE=true
+    fi
   done <<<"$names"
+  for save_file in "${instance_dir}"*.zip; do
+    if [ -f "$save_file" ] && ! save_has_state "$instance_name" uploaded "$(basename "$save_file")"; then SAVE_MISSING=true; fi
+  done
 }
 
 seed_instance() {
@@ -324,15 +329,17 @@ seed_instance() {
 
   if [ "$continue_at" = saves ]; then
     echo "    Continuing with instance '$instance_name', which an earlier start did not finish"
-    local started_at ours_rc=0
-    started_at=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" startedAtMs <<<"$instances" 2>/dev/null) || true
-    saves_are_ours "$instance_name" || ours_rc=$?
-    if [ "$ours_rc" -eq 2 ]; then
+    if ! check_saves "$instance_name" "$instance_dir"; then
       echo "      ERROR: could not list the saves of '$instance_name', so seeding does not continue with it." >&2
       SEED_FAILURES=$((SEED_FAILURES + 1))
       return 1
-    elif [ "$ours_rc" -eq 1 ] || [ "${started_at:-0}" != 0 ]; then
-      echo "      WARNING: '$instance_name' was started or got a save from somebody else since then. Seeding leaves it as it is and uploads nothing more to it." >&2
+    fi
+    # A save uploaded now would be the newest one, which is the one an instance loads: uploading
+    # into an instance that somebody has played on would bring back the old world.
+    local started_at
+    started_at=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" startedAtMs <<<"$instances" 2>/dev/null) || true
+    if [ "$SAVE_MISSING" = true ] && { [ "$OTHER_SAVE" = true ] || [ "${started_at:-0}" != 0 ]; }; then
+      echo "      WARNING: a save of '$instance_name' never arrived, but somebody has started the instance or given it another save since then. Seeding leaves it as it is and uploads nothing more to it." >&2
       end_unfinished "$instance_name"
       return 0
     fi

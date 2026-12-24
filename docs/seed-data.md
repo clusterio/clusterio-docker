@@ -340,8 +340,8 @@ other setting that Clusterio refuses is an `ERROR`, and the instance does not st
 - `NOT starting '…': a save is missing, so it would create a new world.`: a save upload failed,
   with the reason above that line. The instance does not start, not even with its host. The next
   start of the controller uploads the missing save. To do that, restart the controller
-- `WARNING: '…' was started or got a save from somebody else since then. Seeding leaves it as it
-  is and uploads nothing more to it.`: somebody used the unfinished instance. A seed save
+- `WARNING: a save of '…' never arrived, but somebody has started the instance or given it another
+  save since then.`: seeding leaves that instance as it is. A seed save
   uploaded now would be the newest one, and an instance loads its newest save. Upload it by hand
   if you want it: `… instance save upload <instance> <file>`
 

@@ -901,7 +901,7 @@ for taken in other-save started; do
   if [ "$taken" = started ]; then echo Played >> "$D/calls.log.started"; extra=(STUB_SAVES=); fi
   before=$(count_calls "$D")
   run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" "${extra[@]}"
-  if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: 'Played' was started or got a save from somebody else since then." "$D/run.out" \
+  if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: a save of 'Played' never arrived, but somebody has started the instance or given it another save since then." "$D/run.out" \
      && ! new_calls "$D" "$before" | grep -qE "instance (create|config set|assign|save upload|start) "; then
     pass "$taken: left as it is, with a warning"
   else
@@ -917,6 +917,21 @@ if [ "$run_rc" -eq 1 ] && ! new_calls "$D" "$before" | grep -qE "instance (save 
   pass "without a list of its saves nothing is uploaded (exit 1)"
 else
   fail "seeding uploaded without knowing which saves are there (exit $run_rc)"; dump_run "$D"
+fi
+
+D="$WORK/case-last-step"
+fixture "$D" LastStep
+echo '{"instance.auto_start": true}' > "$D/seed-data/hosts/clusterio-host-1/LastStep/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_HANG="instance.auto_start" CTL_ACTION_TIMEOUT=2
+cut_off=$run_rc
+# The controller carried it out, so the host started the instance, which then saved itself.
+echo LastStep >> "$D/calls.log.started"
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES=_autosave1.zip
+if [ "$cut_off" -eq 1 ] && [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance save upload LastStep" "$D/calls.log")" -eq 1 ] \
+   && ! grep -qF "WARNING" "$D/run.out" && grep -qF "Instance 'LastStep' is running." "$D/run.out"; then
+  pass "with all saves there, only the last step is repeated, without a warning"
+else
+  fail "an instance whose saves had arrived was not finished (exits $cut_off, $run_rc)"; dump_run "$D"
 fi
 
 echo "=== Case 29: an unfinished instance waits for its host like a new one ==="

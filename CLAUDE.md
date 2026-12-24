@@ -165,8 +165,8 @@ clusterio-docker/
    a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
       an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
       changed; the list cannot be read → ERROR, the instance is not created. One noted in
-      /clusterio/data/.seed-unfinished/ is continued instead: at c without a host, at e with one (only if
-      it was never started and has no save but seeding's own, otherwise WARNING and left alone)
+      /clusterio/data/.seed-unfinished/ is continued instead: at c without a host, at e with one (a missing
+      save is uploaded only if it was never started and has no save but seeding's own, otherwise WARNING)
    b. instance.json read by instance-config.cjs: unusable → ERROR, nothing created. Host check (`host list
       --output json`): host not connected → WARNING, not created, counted as a deferral; the list cannot be
       read → ERROR, not created. Otherwise note it as unfinished and create it via clusterioctl

@@ -100,6 +100,16 @@ volumes:
 | Controller in this repository's `docker-compose.yml` | It answers. That file has a `healthcheck` of its own, so that hosts do not wait for the mod uploads |
 | Host | The controller has reported it as connected since the container started. Without the shared tokens volume: its process runs |
 
+To wait for the seeded instances after a first `docker compose up -d`, in PowerShell or bash:
+
+```bash
+docker exec clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
+```
+
+Exit code 0 means that the first setup is complete. 124 means that it was not within 1800
+seconds: something in `seed-data` failed or a host did not connect, and the controller's log says
+what. The file stays, so on later starts the command returns at once.
+
 A healthy host does not mean that its instances run. Ask for one with
 `clusterioctl instance list`.
 

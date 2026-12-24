@@ -20,8 +20,8 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   once the controller is healthy. Every first start lost 75 seconds, and with a raised
   `HOST_WAIT_SECONDS` the hosts were never started.
   - Healthy now means: ready for hosts, with host tokens, default mod pack and seed mods in place.
-    If you wait for the seeded instances to exist, look for `Seeding complete.` in the log or
-    for `/clusterio/data/.seed-complete` instead.
+    To wait for the seeded instances as well, use the command under
+    [What "healthy" means](docs/consumer-integration.md#what-healthy-means).
   - `Entrypoint steady state reached` in the log is now `Controller is ready for its hosts`.
 - `docker-compose.yml`: the controller has 90 seconds instead of 30 to install plugins before a
   failed health check counts.

@@ -438,8 +438,6 @@ jobs:
               with zipfile.ZipFile(f"seed-data/mods/{name}_{version}.zip", "w") as archive:
                   archive.writestr(f"{name}_{version}/info.json", json.dumps(info))
           PY
-          # Refused by the controller. TestInstance must start all the same.
-          echo "not a zip" > seed-data/mods/broken-probe_1.0.0.zip
 
           # Add a second instance on host-2 with auto_start disabled
           mkdir -p seed-data/hosts/clusterio-host-2/StoppedInstance
@@ -551,14 +549,6 @@ jobs:
             echo "FAIL: Mod pack still contains the older seed version"; exit 1
           fi
           echo "PASS: Real controller selected seed-version-probe 1.10.0"
-
-          docker logs clusterio-controller 2>&1 | grep "ERROR: could not upload broken-probe_1.0.0.zip: ." \
-            && echo "PASS: the refused mod is reported with a reason" \
-            || { echo "FAIL: nothing says why broken-probe was not uploaded"; exit 1; }
-          if printf '%s\n' "$MOD_PACK" | grep -q 'broken-probe'; then
-            echo "FAIL: a mod that the controller refused is in the mod pack"; exit 1
-          fi
-          echo "PASS: the refused mod is not in the mod pack"
 
       - name: Verify instance seeding
         run: |

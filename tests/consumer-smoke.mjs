@@ -1,7 +1,7 @@
 // Native container acceptance. All resources belong to this run; no live cluster access.
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
-import {mkdirSync, writeFileSync, cpSync, readFileSync} from "node:fs";
+import {mkdirSync, writeFileSync, cpSync, readFileSync, rmSync} from "node:fs";
 import {resolve, join} from "node:path";
 import {randomUUID, createHash} from "node:crypto";
 const [controllerImage, hostImage, ...flags] = process.argv.slice(2);
@@ -16,7 +16,7 @@ for(let i=0;i<flags.length;i++) {
     options[key.slice(2)]=flags[++i];
   } else throw Error("Unknown option "+key);
 }
-const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","npm-plugins","upgrade","cluster-upgrade"];
+const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
 assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
 assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -346,6 +346,23 @@ try {
     assert.notEqual(await exitCodeOf(dead,"controller that cannot start"),0);
     assert.match(logsOf(dead),/ERROR: the controller stopped before it answered HTTP/);
     remove(dead);
+  });
+  await scenario("refused-mod",async()=>{
+    // A damaged seed mod holds the setup open and stays out of the mod pack; removing it is enough.
+    const name=run+"-refused-mod", seeds=join(directory,"refused-mod-seeds");
+    mkdirSync(join(seeds,"mods"),{recursive:true});writeFileSync(join(seeds,"mods","broken-probe_1.0.0.zip"),"not a zip");
+    for(const suffix of ["data","tokens"]) {docker("volume","create","--label",label+"="+run,name+"-"+suffix);volumes.push(name+"-"+suffix);}
+    create(name,report.images.controller,["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",seeds+":/clusterio/seed-data:ro","-v",name+"-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens"]);
+    const seeded=()=>docker("exec",name,"sh","-c","[ -e /clusterio/data/.seed-complete ] && echo yes || echo no");
+    docker("start",name);await health(name);
+    await until(()=>/no instances are created in this start/.test(logsOf(name)),"the refused mod being reported");
+    assert.match(logsOf(name),/ERROR: could not upload broken-probe_1\.0\.0\.zip: \S/);
+    assert.equal(seeded(),"no","a setup without one of its mods was marked as complete");
+    assert.ok(!controlOn(name,"mod-pack","show","Base Game 2.1").includes("broken-probe"),"a refused mod is in the mod pack");
+    rmSync(join(seeds,"mods","broken-probe_1.0.0.zip"));
+    docker("restart","-t","60",name);await health(name);
+    await until(()=>seeded()==="yes","end of the setup without the mod");
+    remove(name);
   });
   // CLUSTERIO_NPM_PLUGINS, from a registry this run owns (tests/npm-registry.cjs serving
   // tests/npm-fixture). Release images only: a custom build refuses it.

@@ -14,6 +14,7 @@
 #   $2 = MOD_PACK_ID      (optional — default mod pack ID to add mods to)
 #
 # Reads from: /clusterio/seed-data/mods/*.zip
+# Exit status: 1 when a mod was not uploaded or the mod pack could not be changed, else 0.
 
 set -eo pipefail
 
@@ -58,6 +59,7 @@ mod_ctl() {
 # Track mods to add to the mod pack
 MOD_NAMES=()
 declare -A MOD_VERSIONS=() FAILED_MODS=()
+FAILED_UPLOADS=0
 
 for mod_file in "${MOD_FILES[@]}"; do
   mod_filename=$(basename "$mod_file" .zip)
@@ -65,6 +67,7 @@ for mod_file in "${MOD_FILES[@]}"; do
   uploaded=true
   if ! mod_ctl "$CTL_TRANSFER_TIMEOUT" mod upload "$mod_file"; then
     uploaded=false
+    FAILED_UPLOADS=$((FAILED_UPLOADS + 1))
     echo "    ERROR: could not upload ${mod_filename}.zip: $REASON" >&2
   fi
 
@@ -106,11 +109,15 @@ elif [ ${#MODS_TO_ADD[@]} -gt 0 ]; then
     echo "  Mods added: ${MODS_TO_ADD[*]}"
   else
     echo "  ERROR: could not add mods to mod pack $MOD_PACK_ID: $REASON" >&2
+    PACK_FAILED=true
   fi
 fi
 
-if [ ${#FAILED_MODS[@]} -gt 0 ]; then
-  echo "Mod seeding finished; ${#FAILED_MODS[@]} mod(s) were not uploaded, see the errors above. The next start tries again." >&2
+if [ "$FAILED_UPLOADS" -gt 0 ]; then
+  echo "Mod seeding finished; $FAILED_UPLOADS file(s) were not uploaded, see the errors above. The next start tries again." >&2
+fi
+if [ "$FAILED_UPLOADS" -gt 0 ] || [ "${PACK_FAILED:-false}" = true ]; then
+  exit 1
 else
   echo "Mod seeding complete."
 fi

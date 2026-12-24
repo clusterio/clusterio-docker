@@ -13,10 +13,12 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
-- **A seed mod that can't be uploaded no longer keeps instances from starting.** Controller
-  image. It was added to the default mod pack all the same, on every start, and an instance
-  starts only if the controller has every mod of its pack. It now stays out until its upload
-  works. An entry that is in your mod pack already stays there: remove it in the web UI.
+- **A seed mod that can't be uploaded stays out of the default mod pack.** Controller image. It
+  was added all the same, on every start, and an instance starts only if the controller has every
+  mod of its pack. An entry that is in your mod pack already stays there: remove it in the web UI.
+- **While a cluster is being set up, no instances are created until every seed mod is there.**
+  Factorio removes from a save what belongs to a missing mod. Correct or remove the mod that the
+  log names and restart the controller.
 - **The log says why a mod was not uploaded or not added.** It said "may already exist" and "may
   already be added", which are never the reason. Seed mods that were added to no mod pack,
   because `DEFAULT_MOD_PACK` was not found, are reported too.

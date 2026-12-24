@@ -93,6 +93,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | scale-out | Recreating the controller (stopped gracefully, as `docker compose up -d` does) with a raised `HOST_COUNT` issues the new host's token, keeps the existing tokens, and a second recreation does not register the host twice |
 | controller-wipe | After the controller data volume is wiped, a host started first logs that it is waiting for the controller; once the controller starts, the host logs `configuring the host again`, takes the re-issued token and its id, and keeps its saved name |
 | failures | A failed hook prevents server startup |
+| refused-mod | A damaged seed mod is reported with Clusterio's reason, stays out of the mod pack and keeps the setup from being marked as complete; with the file removed, the next start completes it |
 | upgrade | Previous image's native CLI creates configuration on a fresh volume; candidate preserves settings and stored files and takes the id from the token |
 | cluster-upgrade | A cluster created by the previous controller and host images restarts on the candidates: the host that had connected keeps its token, its id (1 from a pre-2.1 controller, the one in its token since) and assigned instance and is the only connected host; no host is registered twice; the host that never connected keeps its token when the previous controller is Clusterio 2.1 or newer (that controller created it) and gets a new, accepted one from an older controller |
 

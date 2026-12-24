@@ -110,7 +110,7 @@ clusterio-docker/
    ├── NO → seed-mods.sh only (new mods), skip to step 10
    └── YES:
        a. Set default mod pack
-       b. seed-mods.sh: upload .zip mods to controller
+       b. seed-mods.sh: upload .zip mods to controller. A failure → ERROR, no instances, no marker; the next start retries
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
        d. Exit 0 → write .seed-complete marker to data volume
           Exit 75 (every failure is a host not connected) and SEED_RETRY_WAIT_SECONDS > 0 (default 1800)

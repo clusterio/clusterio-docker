@@ -64,7 +64,7 @@ echo "PASS without a default mod pack the mods are uploaded, and the log says th
 # its pack, so neither goes in; the older `forward` that did arrive does not take its place.
 : > "$CALL_LOG"
 STUB_FAIL="forward_1.3.0.zip only_1.2.3.zip" STUB_ERR="Unable to find info.json" \
-  bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1
+  bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1 && { echo "FAIL: refused mods, but exit 0"; exit 1; }
 node - <<'JS'
 const assert = require("node:assert/strict");
 const calls = require("node:fs").readFileSync(process.env.CALL_LOG, "utf8").trim().split("\n").map(JSON.parse);
@@ -74,12 +74,19 @@ assert.deepEqual(args.slice(args.indexOf("--add-mods") + 1, args.indexOf("--conf
   ["Same:1.0.0", "major:10.0.0", "ore_tools:1.10.0", "patch:0.1.10", "same:2.0.0"]);
 JS
 grep -qF "ERROR: could not upload forward_1.3.0.zip: [error] Error running command: Unable to find info.json" "$WORK/out"
-grep -qF "2 mod(s) were not uploaded" "$WORK/out"
+grep -qF "2 file(s) were not uploaded" "$WORK/out"
 if grep -qF "Mod seeding complete." "$WORK/out"; then echo "FAIL: seeding with refused mods is called complete"; exit 1; fi
 echo "PASS a mod whose upload failed stays out of the mod pack, the others go in, and the log has the reason"
 
 : > "$CALL_LOG"
-STUB_FAIL="--add-mods" STUB_ERR="Permission denied" bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1
+STUB_FAIL="--add-mods" STUB_ERR="Permission denied" bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1 \
+  && { echo "FAIL: the mod pack was not changed, but exit 0"; exit 1; }
 grep -qF "ERROR: could not add mods to mod pack 42: [error] Error running command: Permission denied" "$WORK/out"
 if grep -qF "Mods added" "$WORK/out"; then echo "FAIL: a refused change is reported as made"; exit 1; fi
 echo "PASS a mod pack that can't be changed is reported with the reason"
+
+touch "$WORK/mods/no-version.zip"
+STUB_FAIL="no-version.zip" STUB_ERR="Unable to find info.json" bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1 \
+  && { echo "FAIL: a refused file without a version in its name, but exit 0"; exit 1; }
+grep -qF "ERROR: could not upload no-version.zip" "$WORK/out"
+echo "PASS a refused file without a version in its name counts too"

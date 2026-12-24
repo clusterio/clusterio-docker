@@ -40,6 +40,10 @@ image: ghcr.io/clusterio/clusterio-docker-host:latest
 
 ## Compose Setup
 
+This example runs one host. It mounts only the first host's seed folder so the repository's
+second example game stays on disk without holding up seeding. For another host, add its
+service and matching seed mount, then increase `HOST_COUNT` before the first start.
+
 ```yaml
 services:
   clusterio-controller:
@@ -53,7 +57,9 @@ services:
       - controller-static:/clusterio/static
       - controller-logs:/clusterio/logs
       - shared-tokens:/clusterio/tokens
-      - ./seed-data:/clusterio/seed-data:ro
+      - ./seed-data/controller/database:/clusterio/seed-data/controller/database:ro
+      - ./seed-data/mods:/clusterio/seed-data/mods:ro
+      - ./seed-data/hosts/clusterio-host-1:/clusterio/seed-data/hosts/clusterio-host-1:ro
       # External plugins — MUST be read-write (npm install runs inside):
       - ./plugins:/clusterio/external_plugins
     environment:
@@ -61,6 +67,8 @@ services:
       - HOST_COUNT=1                        # Hosts clusterio-host-1..N the controller issues tokens for
       - EXPORT_HOST=1                       # N of the clusterio-host-N with the game client (0 = skip)
       - DEFAULT_MOD_PACK=Space Age 2.1
+    restart: unless-stopped
+    stop_grace_period: 30s                  # Time to save its database; Docker's default is 10s
 
   clusterio-host-1:
     image: ghcr.io/clusterio/clusterio-docker-host:latest
@@ -70,6 +78,7 @@ services:
         condition: service_healthy          # Ready for hosts; its seeded instances follow once they connect
     volumes:
       - host-1-data:/clusterio/data
+      - host-1-factorio:/opt/factorio               # Headless Factorio that Clusterio downloads
       - shared-tokens:/clusterio/tokens:ro
       - factorio-client:/opt/factorio-client        # Persists downloaded game client
       - ./seed-data/mods:/clusterio/seed-mods:ro    # Pre-cache mods on host
@@ -80,6 +89,8 @@ services:
       - FACTORIO_TOKEN=${FACTORIO_TOKEN}
     ports:
       - "34100-34109:34100-34109/udp"
+    restart: unless-stopped
+    stop_grace_period: 120s                 # A host saves every game before it stops
 
 volumes:
   controller-data:
@@ -87,6 +98,7 @@ volumes:
   controller-static:
   controller-logs:
   host-1-data:
+  host-1-factorio:
   shared-tokens:
   factorio-client:
     external: true    # Survives `docker compose down -v`
@@ -103,7 +115,7 @@ volumes:
 To wait for the seeded instances after a first `docker compose up -d`, in PowerShell or bash:
 
 ```bash
-docker exec clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
+docker compose exec -T clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
 ```
 
 Exit code 0 means that the first setup is complete. 124 means that it was not within 1800

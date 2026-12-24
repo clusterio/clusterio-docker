@@ -104,7 +104,7 @@ seed-data/
 **How it works:**
 
 1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (a mod the controller already has is replaced; an upload that fails is tried two more times, then logged as an `ERROR` with the reason, and the others continue). While the cluster is being set up, no instances are created until every mod is there, because Factorio removes from a save what belongs to a missing mod
-2. Uploaded mods are automatically **added to the default mod pack** (`DEFAULT_MOD_PACK` env var, e.g., "Space Age 2.1"). A mod with a zip that could not be uploaded is left out, because an instance starts only if the controller has every mod of its pack; an entry that is already in the pack stays as it is
+2. Uploaded mods are added to the pack named by `DEFAULT_MOD_PACK` (for example, "Space Age 2.1"). Until initial seeding completes, the controller creates this pack if missing and sets it as the default on each start. [After seeding](../README.md#changing-default_mod_pack-after-first-run), the named pack must already exist and may differ from the cluster default. If a zip fails to upload, the pack's existing entry for that mod stays unchanged.
 3. **Hosts** pre-cache mods locally from the same seed-data mount on every startup — no network download needed
 4. **Instances** automatically get symlinks to the host's cached mods when they start
 
@@ -219,8 +219,7 @@ Windows PowerShell 5.1 garbles letters such as "ö" in the copy. PowerShell 7 an
 ```json
 {
   "instance.auto_start": true,
-  "factorio.version": "2.1.8",
-  "factorio.game_port": 34198,
+  "factorio.version": "stable",
   "factorio.settings": {
     "name": "My Server",
     "description": "A Factorio server",
@@ -233,6 +232,17 @@ Windows PowerShell 5.1 garbles letters such as "ö" in the copy. PowerShell 7 an
   "subspace_storage.load_plugin": false
 }
 ```
+
+> **`factorio.version`**: The examples use `stable`. Clusterio resolves the channel each
+> time the game starts. A partial version like `2.1` can select an experimental build.
+> A headless host downloads the requested version. A full client host checks for updates
+> at host startup. [Refresh the client](asset-export.md#updating-a-cached-client) if a new
+> stable release appeared while it was running. Editing a seed does not update an existing game.
+
+> **Game port**: leave `factorio.game_port` out. Each instance then gets a free port of its host,
+> starting at 34100 for `clusterio-host-1` and 34200 for `clusterio-host-2`. The compose file
+> opens the first ten of them (`34100-34109`). An eleventh instance on a host runs, but nobody can
+> reach it until you open more ports there.
 
 > **`subspace_storage`**: an instance that loads this plugin refuses to start unless its mod
 > pack contains the `subspace_storage` mod. Either set
@@ -253,7 +263,7 @@ shows the values in effect. For example:
 
 | Field | Notes |
 |-------|-------|
-| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. |
+| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. Needs Factorio 2.1.10 or newer. |
 | `factorio.lua_udp_port` | Port on localhost inside the host container — no Compose port mapping is needed. Give each instance on a host a different port if you set it. |
 | `player_sync.sync_controller`, `sync_force`, `sync_appearance`, `sync_inventories`, `sync_logistics`, `sync_quick_bar`, `sync_settings`, `sync_recipe_notifications` | Choose which parts of a player Player Sync covers on this instance. |
 | `instance.restart_after_crash` | Start the instance again when it crashes. |

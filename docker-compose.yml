@@ -18,9 +18,9 @@
 #      - Service name: clusterio-host-N (N = host number)
 #      - container_name & hostname: clusterio-host-N
 #      - HOST_NAME: clusterio-host-N (MUST match for auto-token loading)
-#      - Ports: 34N00-34N09:34N00-34N09/udp
-#      - Volumes: host-N-data, host-N-factorio
-#   3. Add the host-N-data and host-N-factorio volumes at the bottom
+#      - Ports: 34N00-34N09:34N00-34N09/udp (ten games; open more for more)
+#      - Volumes: host-N-data, host-N-logs, host-N-factorio
+#   3. Add the host-N-data, host-N-logs and host-N-factorio volumes at the bottom
 #   4. Include the seed-mods mount: ./seed-data/mods:/clusterio/seed-mods:ro
 #
 # IMPORTANT: Host names MUST follow the pattern "clusterio-host-N" for
@@ -66,7 +66,7 @@ services:
       # - ./plugins:/clusterio/external_plugins  # Uncomment for external plugins
     environment:
       - HOST_COUNT=${HOST_COUNT:-2}
-      - EXPORT_HOST=${EXPORT_HOST:-1}
+      - EXPORT_HOST=${EXPORT_HOST-1}   # without the colon: an empty value in .env means no export
       - DEFAULT_MOD_PACK=${DEFAULT_MOD_PACK:-Space Age 2.1}
     networks:
       - clusterio-net

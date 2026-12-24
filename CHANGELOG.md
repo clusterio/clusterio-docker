@@ -23,6 +23,29 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **New example games follow stable Factorio** and are not listed publicly. Existing games
+  keep their version settings. A host with Factorio credentials checks the client version
+  at startup and downloads missing releases alongside cached ones. Allow disk space for
+  each release. To stay on a specific version, pin both the instance and `FACTORIO_CLIENT_TAG`.
+  See [client updates](docs/asset-export.md#updating-a-cached-client).
+- **Docs.** The examples in the README and in
+  [consumer-integration.md](docs/consumer-integration.md#compose-setup) give a host time to save
+  its games when it is stopped (`--stop-timeout 120`, `stop_grace_period: 120s`). Docker's default is
+  10 seconds. If you copied an earlier example, add the timeout and
+  [keep the original host data mount](README.md#replacing-a-standalone-host) so your saves
+  stay attached. The one-host Compose example now mounts only that host's seed folder.
+
+## 2026-12-24
+
+- **`EXPORT_HOST=` left empty in `.env` means no export,** as the docs said. `docker-compose.yml` made
+  it 1. If you have that line and want the export, set it to `1` or remove the line.
+- **`.env.example` no longer offers `CLUSTERIO_HOST_TOKEN`.** `.env` reaches every host, and two hosts
+  with the same token cannot both connect. Set it under `environment:` of its host.
+- **Docs.** The README lists the settings that count only on the controller's first start, and how
+  to change them later.
+
+## 2026-12-24
+
 - **The controller is healthy before it creates the seeded instances.** Controller image, for
   compose files without a `healthcheck` of their own for the controller, such as the example in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only

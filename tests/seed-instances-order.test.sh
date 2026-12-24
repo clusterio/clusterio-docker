@@ -114,7 +114,8 @@ SH
 #   STUB_REFUSE      a setting that `instance config set` refuses, with STUB_REFUSE_ERR
 #   STUB_UPLOAD_ERR  when set, `instance save upload` prints it on stderr and exits 1, for
 #                    every save or only for the one named STUB_UPLOAD_ONLY
-#   STUB_SAVES       names `instance save list` reports beside the uploaded ones
+#   STUB_SAVES       NAME or NAME=SIZE of saves `instance save list` reports beside the uploaded
+#                    ones. The seed saves here are empty, so 0 is the size of one that arrived
 #   STUB_SAVES_FAIL  when set, `instance save list` fails
 #   STUB_HANG        when set, a call whose arguments contain it never answers
 #   STUB_INSTANCES_FAIL  when set, `instance list` fails
@@ -214,13 +215,13 @@ case "$args" in
       printf '%s\n' "$STUB_UPLOAD_ERR" >&2
       exit 1
     fi
-    file="${args##*instance save upload }"; file="${file%% --config*}"
-    basename "${file#* }" >> "$CALL_LOG.saves"
+    file="${args##*instance save upload }"; file="${file%% --config*}"; file="${file#* }"
+    echo "$(basename "$file") $(stat -c %s "$file")" >> "$CALL_LOG.saves"
     ;;
   *"instance save list "*)
     if [ -n "${STUB_SAVES_FAIL:-}" ]; then echo '{"error":"CommandError","message":"Session timed out"}'; exit 1; fi
     { cat "$CALL_LOG.saves" 2>/dev/null || true; printf '%s\n' ${STUB_SAVES:-}; } | sed '/^$/d' \
-      | node -e 'const n=require("fs").readFileSync(0,"utf8").split("\n").filter(Boolean);console.log(JSON.stringify(n.map(name=>({instanceId:254111007,type:"file",name}))))'
+      | node -e 'const n=require("fs").readFileSync(0,"utf8").split("\n").filter(Boolean);console.log(JSON.stringify(n.map(line=>{const [name,size]=line.split(/[ =]/);return {instanceId:254111007,type:"file",name,size:Number(size??0)};})))'
     ;;
   *"instance assign "*)
     if [ -n "${STUB_ASSIGN_ERR:-}" ]; then
@@ -969,7 +970,7 @@ fixture "$D" Order
 : > "$D/seed-data/hosts/clusterio-host-1/Order/zz-newest.zip"
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK" STUB_UPLOAD_ONLY=world.zip
 run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
-if [ "$run_rc" -eq 0 ] && [ "$(cat "$D/calls.log.saves" | tr '\n' ' ')" = "world.zip zz-newest.zip " ]; then
+if [ "$run_rc" -eq 0 ] && [ "$(cut -d' ' -f1 "$D/calls.log.saves" | tr '\n' ' ')" = "world.zip zz-newest.zip " ]; then
   pass "after a failure the saves still arrive in their order"
 else
   fail "a retry changed which save is the newest (exit $run_rc)"; dump_run "$D"
@@ -984,6 +985,67 @@ if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: a save of 'NewMap' never arrived" "
   pass "a new map called world.zip is not taken for the seed save"
 else
   fail "a new map passed for the seed save (exit $run_rc)"; dump_run "$D"
+fi
+
+# The same without a recorded start: the start failed after it had made the map.
+D="$WORK/case-new-map-unstarted"
+fixture "$D" NewMap2
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES=world.zip=5000
+if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: a save of 'NewMap2' never arrived" "$D/run.out" && ! new_calls "$D" "$before" | grep -qF "instance start"; then
+  pass "a world.zip of another size is not taken for the seed save"
+else
+  fail "another world.zip passed for the seed save (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 28e: an unfinished instance that has lost its host ==="
+# Unassigned by hand or by \`host revoke\`, or the controller was killed before it had saved.
+lose_host() { rm -f "$1/calls.log.assigned"; }
+D="$WORK/case-unassigned-settings"
+fixture "$D" Forgot
+echo '{"factorio.settings": {"game_password": "x"}}' > "$D/seed-data/hosts/clusterio-host-1/Forgot/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK"; lose_host "$D"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && new_calls "$D" "$before" | grep -qF 'instance config set Forgot factorio.settings {"game_password":"x"}'; then
+  pass "its settings are applied again, although they are noted as applied"
+else
+  fail "an instance was started without the settings that the controller had lost (exit $run_rc)"; dump_run "$D"
+fi
+for what in other-save started; do
+  D="$WORK/case-unassigned-$what"
+  fixture "$D" Mine
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK"; lose_host "$D"
+  extra=(STUB_SAVES=mine.zip=77)
+  if [ "$what" = started ]; then echo Mine >> "$D/calls.log.started"; extra=(STUB_SAVES=); fi
+  before=$(count_calls "$D")
+  run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" "${extra[@]}"
+  if [ "$run_rc" -eq 0 ] && grep -qF "WARNING:" "$D/run.out" && ! new_calls "$D" "$before" | grep -qE "instance (save upload|start) "; then
+    pass "$what: nothing is uploaded over it"
+  else
+    fail "$what: a seed save was uploaded over somebody's world (exit $run_rc)"; dump_run "$D"
+  fi
+done
+D="$WORK/case-unassigned-data"
+fixture "$D" Wiped
+: > "$D/seed-data/hosts/clusterio-host-1/Wiped/zz-last.zip"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="$DISK" STUB_UPLOAD_ONLY=zz-last.zip; lose_host "$D"; rm -f "$D/calls.log.saves"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && [ "$(new_calls "$D" "$before" | grep -c "instance save upload Wiped")" -eq 2 ]; then
+  pass "with its host's data lost too, every save is uploaded again"
+else
+  fail "a save that is gone was taken for uploaded (exit $run_rc)"; dump_run "$D"
+fi
+D="$WORK/case-no-notes"
+fixture "$D" NoNotes
+: > "$WORK/not-a-folder"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" SEED_STATE_DIR="$WORK/not-a-folder/x"
+if [ "$run_rc" -eq 1 ] && ! grep -qF "instance create" "$D/calls.log" && grep -qF "ERROR: could not write to" "$D/run.out"; then
+  pass "without a place for its notes nothing is created"
+else
+  fail "an instance was created that could not be continued (exit $run_rc)"; dump_run "$D"
 fi
 
 echo "=== Case 28c: an unfinished instance keeps to its own host folder and its own settings ==="
@@ -1053,6 +1115,12 @@ if [ "$run_rc" -eq 75 ] && [ $((SECONDS - waited)) -ge 3 ] && grep -qF "not conn
   pass "seeding waits for it, although HOST_COUNT does not count it (exit 75)"
 else
   fail "seeding did not wait for a host with a name of its own (exit $run_rc)"; dump_run "$D"
+fi
+run_seed "$D" 1 STUB_HOSTS='[{"name":"factory-east","id":555,"connected":true}]' HOST_WAIT_SECONDS=1
+if grep -qF "WARNING: Only 0 of 1 host(s) connected after waiting" "$D/run.out"; then
+  pass "it does not stand in for a numbered host that HOST_COUNT expects"
+else
+  fail "a host with a name of its own was counted for a numbered one (exit $run_rc)"; dump_run "$D"
 fi
 run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" HOST_WAIT_SECONDS=1
 if [ "$run_rc" -eq 1 ] && grep -qF "ERROR: no registered host matches seed folder 'factory-east'" "$D/run.out"; then

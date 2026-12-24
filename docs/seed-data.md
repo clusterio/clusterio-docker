@@ -337,6 +337,8 @@ other setting that Clusterio refuses is an `ERROR`, and the instance does not st
   applies all settings again and continues with the same instance
 - `WARNING: '…' was started before all settings of … were applied.`: somebody assigned and started
   the instance in the meantime. Seeding leaves it as it is
+- `WARNING: '…' was started before seeding had finished it, and has no host now.`: seeding leaves
+  it as it is. Assign it to a host by hand
 
 ### A save did not arrive
 

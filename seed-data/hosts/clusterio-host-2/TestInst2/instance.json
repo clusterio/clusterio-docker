@@ -1,13 +1,13 @@
 {
 	"instance.auto_start": true,
-	"factorio.version": "2.1.8",
+	"factorio.version": "2.1",
 	"factorio.settings": {
 		"name": "Inst2",
 		"description": "Server description or Discord link",
 		"tags": ["clusterio"],
 		"max_players": 100,
 		"visibility": {
-			"public": true,
+			"public": false,
 			"lan": true
 		},
 		"require_user_verification": true,

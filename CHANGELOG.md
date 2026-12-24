@@ -13,6 +13,17 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **The example games run with the game client too.** `seed-data` only. They asked for Factorio
+  2.1.8, which a host with a downloaded game client does not have, so they never started there.
+  They now ask for `2.1`, the newest version of that line, and are not listed publicly. Games that
+  exist already are not changed.
+- **Docs.** The examples in the README and in
+  [consumer-integration.md](docs/consumer-integration.md#compose-setup) give a host time to save
+  its games when it is stopped (`--stop-timeout 120`, `stop_grace_period: 120s`). Docker's default is
+  10 seconds. If you copied an earlier version of them, add it.
+
+## 2026-12-24
+
 - **The controller is healthy before it creates the seeded instances.** Controller image, for
   compose files without a `healthcheck` of their own for the controller, such as the example in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only

@@ -142,15 +142,28 @@ Follow the [migration steps](docs/consumer-integration.md#persistent-state-and-m
 
 6. Access the web UI at http://localhost:8080
 
+The first start also creates what is in `seed-data/`: two example games, `TestInstance` on
+`clusterio-host-1` and `TestInst2` on `clusterio-host-2`, and the mod Squeak Through 2 in the default
+mod pack. Both games start and are not listed publicly. To begin without them, delete the
+folders in `seed-data/hosts/` and the zip in `seed-data/mods/` before step 5.
+
 ---
 
 ## Standalone Usage
+
+The containers find each other by name in a network of their own:
+
+```bash
+docker network create clusterio
+```
 
 ### Controller
 
 ```bash
 docker run -d \
   --name clusterio-controller \
+  --network clusterio \
+  --stop-timeout 30 \
   -p 8080:8080 \
   -v controller-data:/clusterio/data \
   -v shared-tokens:/clusterio/tokens \
@@ -163,14 +176,19 @@ docker run -d \
 
 ```bash
 docker run -d \
-  --name clusterio-host \
-  -p 34100-34199:34100-34199/udp \
-  -v host-data:/clusterio/data \
+  --name clusterio-host-1 \
+  --network clusterio \
+  --stop-timeout 120 \
+  -p 34100-34109:34100-34109/udp \
+  -v host-1-data:/clusterio/data \
+  -v host-1-factorio:/opt/factorio \
   -v shared-tokens:/clusterio/tokens:ro \
   -e HOST_NAME=clusterio-host-1 \
-  -e CONTROLLER_URL=http://your-controller:8080/ \
   ghcr.io/clusterio/clusterio-docker-host
 ```
+
+> **`--stop-timeout`**: stopping a host saves every game first. Docker waits only 10 seconds
+> unless told otherwise, and then kills the container, possibly in the middle of a save.
 
 ---
 
@@ -209,24 +227,33 @@ The mounts of the default `docker-compose.yml`:
 
 ### Bind Mount (Direct Host Access)
 
-For direct access to files from your host machine:
+For direct access to files from your host machine, use folders instead of the two `data` volumes
+and the `tokens` volume above:
 
 ```bash
+docker network create clusterio
+
 # Controller
-docker run -d -p 8080:8080 \
+docker run -d --name clusterio-controller --network clusterio --stop-timeout 30 \
+  -p 8080:8080 \
   -v ./data/controller:/clusterio/data \
   -v ./tokens:/clusterio/tokens \
-  -e INIT_CLUSTERIO_ADMIN=admin \
+  -e INIT_CLUSTERIO_ADMIN=your_username \
   -e HOST_COUNT=1 \
   ghcr.io/clusterio/clusterio-docker-controller
 
-# Host  
-docker run -d -p 34100-34199:34100-34199/udp \
+# Host
+docker run -d --name clusterio-host-1 --network clusterio --stop-timeout 120 \
+  -p 34100-34109:34100-34109/udp \
   -v ./data/host:/clusterio/data \
+  -v host-1-factorio:/opt/factorio \
   -v ./tokens:/clusterio/tokens:ro \
   -e HOST_NAME=clusterio-host-1 \
   ghcr.io/clusterio/clusterio-docker-host
 ```
+
+The folders are created if they are missing, and their files belong to the container's
+`clusterio` user (uid 1001).
 
 ---
 
@@ -357,12 +384,17 @@ For a host that does not mount the shared tokens volume:
    and decides the host id:
    ```bash
    docker run -d \
-     -v host-data:/clusterio/data \
+     --name clusterio-host-3 \
+     --stop-timeout 120 \
+     -p 34300-34309:34300-34309/udp \
+     -v host-3-data:/clusterio/data \
+     -v host-3-factorio:/opt/factorio \
      -e HOST_NAME=clusterio-host-3 \
      -e CLUSTERIO_HOST_TOKEN=<token> \
      -e CONTROLLER_URL=http://your-controller:8080/ \
      ghcr.io/clusterio/clusterio-docker-host
    ```
+   The number in the name picks the ports: `clusterio-host-3` uses 34300 and up.
 
 A host whose `CLUSTERIO_HOST_TOKEN` the controller rejects exits at once.
 

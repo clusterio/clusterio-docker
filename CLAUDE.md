@@ -33,10 +33,12 @@ clusterio-docker/
 │   ├── host-entrypoint.sh         # Host startup: token loading, config, token check
 │   ├── provision-hosts.cjs        # Controller: issues clusterio-host-1..HOST_COUNT tokens via the host pairing endpoint
 │   ├── host-token.cjs             # Both images: prints the host id a token was issued for
+│   ├── instance-config.cjs        # Controller: reads a seeded instance.json for seed-instances.sh
 │   ├── ctl-json.cjs               # Both images: answers questions about `clusterioctl --output json` results (no jq)
 │   ├── seed-instances.sh          # Instance creation, assignment, save upload, auto-start
 │   ├── export-host-lib.sh         # Sourced by seed-instances.sh + regenerate-export-data.sh: what counts as a headless host
 │   ├── seed-mods.sh               # Mod upload to controller
+│   ├── default-mod-pack.sh        # Sourced by controller-entrypoint.sh: finds, creates and sets the default mod pack
 │   ├── download-client.sh         # Sourced by host-entrypoint.sh: game client download (resume, 429 and refusal handling)
 │   ├── install-plugins.sh         # Sourced by both entrypoints: external plugin npm install, CLUSTERIO_NPM_PLUGINS
 │   ├── clusterio-packages.cjs     # Shared: @clusterio/* package names, npm overrides, version drift scan, peer-range rule
@@ -48,7 +50,7 @@ clusterio-docker/
 │   ├── prometheus.yml             # Optional Prometheus scrape config (token-gated /metrics)
 │   ├── regenerate-export-data.sh  # Controller: re-runs export-data for an instance; refuses headless hosts
 │   ├── stream-logs.sh             # Sourced by both entrypoints: mirrors on-disk logs to stdout ([cluster-log])
-│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the boot-race guard
+│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the host's connection check
 │   ├── check-plugin-resolution.cjs  # Used by verify-cli.cjs: shared @clusterio dependency resolution
 │   └── patches/disable-immutable-cache.js  # Controller: /static revalidation patch (CONTROLLER_STATIC_CACHE_MODE)
 ├── seed-data/                     # Example seed data (used by CI tests)
@@ -89,14 +91,18 @@ clusterio-docker/
 ```
 1. Create data dirs, fix permissions, remove stale lock files from an unclean stop
 2. Install external plugins (npm install if mounted); CLUSTERIO_NPM_PLUGINS set? → install-npm-plugins.cjs (any failure → exit 1)
-3. FIRST_RUN check: does config-controller.json exist on the data volume?
+3. FIRST_RUN check: does config-controller.json exist on the data volume? (It also counts as a
+   first run when the file exists without config-control.json and .seed-complete: a setup that an
+   image up to 2.1.2.r6 left unfinished. Its config is kept and completed.)
    ├── YES → Skip to step 4
    └── NO (first run):
-       a. Copy seed database files (users.json, roles.json)
-       b. `config create` (2.0: config files are created explicitly), then configure
-          controller (port, public URL, factorio credentials)
-       c. Bootstrap admin user (idempotent — checks if already in DB)
-       d. Generate config-control.json (API token; `ctl.*` keys) → shared tokens volume
+       a. INIT_CLUSTERIO_ADMIN not set → ERROR, exit 1, nothing written
+       b. Copy seed database files (users.json, roles.json); when completing an old setup, only missing ones
+       c. `config create` (2.0: config files are created explicitly), then configure
+          controller (port, public URL, factorio credentials), in config-controller.json.setup
+       d. Bootstrap admin user (idempotent — checks if already in DB)
+       e. Generate config-control.json (API token; `ctl.*` keys) → shared tokens volume
+       f. Rename to config-controller.json: a setup that stops before this is done again
 4. CLUSTERIO_LOG_RETENTION_DAYS set? → write controller.log_retention_days (every boot; invalid value → exit 1)
 5. Migrate a pre-2.0 config-control.json (control.* → ctl.* keys, in place, idempotent)
 6. Static-cache patch, pre-start hooks
@@ -109,9 +115,10 @@ clusterio-docker/
 9. SEED check: FIRST_RUN=true OR .seed-complete marker missing?
    ├── NO → seed-mods.sh only (new mods), write .seed-healthy, skip to step 10
    └── YES:
-       a. Set default mod pack
-       b. seed-mods.sh: upload .zip mods to controller
-          then write .seed-healthy: hosts can use the controller, and the instances need the hosts
+       a. Default mod pack: find it, create it only when the controller lists none of that name, set it.
+          Any failure → ERROR with the reason, mods uploaded, no instances, no marker; the next start retries
+       b. seed-mods.sh: upload .zip mods to controller. A failure → ERROR, no instances, no marker; the next start retries
+          Then, also after a failure, write .seed-healthy: hosts can use the controller, and the instances need the hosts
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
        d. Exit 0 → write .seed-complete marker to data volume
           Exit 75 (every failure is a host not connected) and SEED_RETRY_WAIT_SECONDS > 0 (default 1800)
@@ -150,34 +157,42 @@ clusterio-docker/
    ├── any other answer (a controller older than Clusterio 2.1 answers 404) → step 9
    └── check could not run → exit 1
    (SIGTERM during the client download in step 4 or during steps 6–8 → "Stopped before the host started", exit 143)
-9. Start the boot-race guard in background, start host (exec)
+9. Start the connection check in background (writes the health check's marker once the controller reports the host connected), start host (exec)
 ```
 
 ### Seeding Flow (`seed-instances.sh`)
 
 ```
-1. Wait for all expected hosts to connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
+1. Wait for HOST_COUNT hosts, and for each host that a seed folder names other than clusterio-host-N, to
+   connect (polls for up to HOST_WAIT_SECONDS, default 75 s, HOST_POLL_SECONDS apart)
 2. Scan seed-data/hosts/<hostname>/ directories; resolve each folder to a host id:
-   the id its clusterio-host-N.token was issued for, else the only host with that name, else id N
-   (clusters set up before Clusterio 2.1); none, or the host list cannot be read → ERROR, skip the folder
+   the id its clusterio-host-N.token was issued for, else the only host with that name (with or without
+   a number), else id N (clusters set up before Clusterio 2.1); none, or the host list cannot be read →
+   ERROR, skip the folder
 3. For each instance directory:
    a. Idempotency check (`instance list --output json`) on an instance with exactly that name: one with
       an `assignedHost` is skipped (also when that host is offline); one without → ERROR, nothing is
-      changed; the list cannot be read → ERROR, the instance is not created
-   b. Host check (`host list --output json`): host not connected → WARNING, not created, counted as a
-      deferral; the list cannot be read → ERROR, not created. Otherwise create instance via clusterioctl
-   c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned
+      changed; the list cannot be read → ERROR, the instance is not created. One noted in
+      /clusterio/data/.seed-unfinished/ for this host folder is continued instead, at the first step
+      that is not done. A missing save is uploaded only if the instance was never started and has no
+      save but seeding's own, and settings only if it was never started; otherwise WARNING, left alone
+   b. instance.json read by instance-config.cjs: unusable → ERROR, nothing created. Host check (`host list
+      --output json`): host not connected → WARNING, not created, counted as a deferral; the list cannot be
+      read → ERROR, not created. Otherwise note it as unfinished and create it via clusterioctl
+   c. Apply instance.json config (if present), skipping runtime-specific fields — while still unassigned.
+      A refused setting → ERROR, stop here; one of a plugin the cluster lacks → WARNING, go on
    d. Assign to the resolved host id
-   e. Upload .zip save files
+   e. Upload .zip save files, then set instance.auto_start (last, so that no host starts it without its
+      saves). Saves are uploaded in order, and the first that does not arrive → ERROR, stop here
    f. Start instance (unless instance.auto_start=false); a mod pack lacking a plugin's required mods
-      stops the retries and prints the controller's error
+      stops the retries and prints the controller's error. Then remove the note, also after a failed start
 4. Exit 0 without failures; 75 when every failure is a deferral; 1 otherwise
 ```
 
 ## Key Design Decisions
 
 ### First-Run Detection
-- **Controller**: Checks for `config-controller.json` on the data volume. If absent → `FIRST_RUN=true`.
+- **Controller**: Checks for `config-controller.json` on the data volume. If absent → `FIRST_RUN=true`. The file gets its name as the last step of the setup, so a setup that failed or was stopped is done again.
 - **Host**: Checks for `config-host.json`. If absent, waits up to 300 s for a token before configuring.
 - **Seed completion**: A `.seed-complete` marker file is written after successful API seeding (instances, mods). This allows interrupted first runs to be re-attempted on next startup.
 
@@ -188,9 +203,9 @@ clusterio-docker/
 | Admin user creation | ✅ | `grep` check in users.json |
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
-| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host |
-| Mod upload | ⚠️ Partial | Errors swallowed; controller may reject duplicates |
-| Mod pack membership | ✅ | `--add-mods` is idempotent; already-added mods are unchanged |
+| Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host; an unfinished one is continued (`.seed-unfinished/`) |
+| Mod upload | ✅ | Uploaded again on every start; Clusterio replaces the file. A failed upload is an ERROR with the reason |
+| Mod pack membership | ✅ | `--add-mods` sets the version of a mod that is already in the pack; a mod with a failed upload is left out |
 | API seeding block | ✅ | `.seed-complete` marker file |
 | Host configuration | ✅ | Saved name + id from the token in use + explicit overrides + native batch readback |
 

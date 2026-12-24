@@ -30,6 +30,18 @@ test("connected-hosts and host-connected", () => {
   assert.equal(answer("host-connected", hosts, ["2"]), undefined);
   assert.equal(answer("host-connected", hosts, ["99"]), undefined);
 });
+test("not-connected lists the names that no connected host has", () => {
+  const some = [{name:"east", id:1, connected:true}, {name:"west", id:2, connected:false}, {name:"west", id:3, connected:false}];
+  assert.equal(answer("not-connected", some, ["east", "west", "north"]), "west north");
+  assert.equal(answer("not-connected", some, ["east"]), "");
+  assert.equal(answer("not-connected", some, []), "");
+});
+test("save-size finds a save by its exact name", () => {
+  const saves = [{name:"world.zip", size:0}, {name:"world-2.zip", size:7}];
+  assert.equal(answer("save-size", saves, ["world.zip"]), 0);
+  assert.equal(answer("save-size", saves, ["world-2.zip"]), 7);
+  assert.equal(answer("save-size", saves, ["world"]), undefined);
+});
 test("resolve-host prefers the token's id, then a unique name, then id N", () => {
   assert.equal(answer("resolve-host", hosts, ["clusterio-host-1", "933475968", "1"]), "933475968");
   // A token id that is not registered does not win.
@@ -47,11 +59,6 @@ test("instance fields, empty when unset", () => {
   assert.equal(answer("instance", instances, ["Unassigned", "assignedHost"]), "");
   assert.equal(answer("instance", instances, ["Unassigned", "id"]), 5);
   assert.equal(answer("instance", instances, ["NoSuch", "id"]), undefined);
-});
-test("instances-before lists running or starting instances of a host started before a time", () => {
-  assert.equal(answer("instances-before", instances, ["933475968", "4000"]), "TestInstance\nLate");
-  assert.equal(answer("instances-before", instances, ["933475968", "2000"]), "TestInstance");
-  assert.equal(answer("instances-before", instances, ["933475968", "1000"]), "");
 });
 test("mod-pack-id matches the exact name", () => {
   const packs = [{name:"Base Game 2.1", id:11}, {name:"Space Age 2.1", id:12}];

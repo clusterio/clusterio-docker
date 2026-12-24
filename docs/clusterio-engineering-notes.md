@@ -8,12 +8,15 @@ contribution candidate.
 
 ## Process & lifecycle
 
-### 1. Instance auto-start races the controller handshake (🛡 ⬆)
-An instance that starts before its host completes the controller handshake **silently skips
-instance plugins** — no error, IPC goes nowhere. Everything looks alive.
-**Images**: the host entrypoint's *boot-race guard* restarts any instance whose `startedAtMs`
-predates the handshake. **Upstream candidate**: fail loud (minimum) or gate auto-start on plugin
-registry readiness.
+### 1. An instance plugin that the controller lacks is skipped silently (📝 ⬆)
+`Instance.loadPlugins` loads only plugins named in the controller's `hello`. Any other is
+skipped with no error, and its IPC goes nowhere. Everything looks alive.
+Auto-start does not race that list: `Host` stores it at `hello` and starts instances after
+`connect` (`packages/host/src/Host.ts`). Images up to `2.1.2.r6` assumed such a race and
+restarted instances that were running normally.
+**Images**: documented in the README ("When an instance runs without a plugin"); CI restarts the
+hosts and checks that each instance starts once, with its plugins. **Upstream candidate**: log a
+skipped plugin.
 
 ### 2. Plugin Node code is cached for the host process's lifetime (📝 ⬆)
 `instance stop/start` re-patches the save-embedded **Lua** module but never reloads plugin
@@ -46,7 +49,7 @@ The shared `config-control.json` carries a loopback `ctl.controller_url`
 (`http://localhost:<port>/`, set by the controller entrypoint in place of the URL
 `create-ctl-config` writes) — correct inside the controller container, a **self-dial** from
 any other container. Combined with #4, a host using the shared config hangs instead of erroring.
-**Images**: the host's boot-race guard derives its own copy (`ctl-config.cjs derive`),
+**Images**: the host's connection check derives its own copy (`ctl-config.cjs derive`),
 rewriting `controller_url` to the host's configured controller URL.
 
 ### 6. The controller serves non-hashed `/static` assets as `immutable, max-age=1y` (🛡 ⬆)

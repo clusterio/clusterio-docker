@@ -73,6 +73,10 @@ jobs:
       - name: Seed mods — highest numeric version per name
         run: bash tests/seed-mod-versions.test.sh
 
+      # Stubbed, no Docker. The integration suite only sees a pack that exists already.
+      - name: Default mod pack — created only when there is none
+        run: bash tests/default-mod-pack.test.sh
+
       # Stubbed, no Docker. The integration suite only reaches the headless branch
       # of the guard; the client-host and fail-closed branches are covered here.
       - name: Export regeneration — headless hosts are refused
@@ -503,7 +507,7 @@ jobs:
       - name: Wait for hosts to be running
         run: |
           # Healthy now means CONNECTED to the controller (#20); window covers an
-          # optional runtime game client download (~450 MB) + the guard's connect wait
+          # optional runtime game client download (~450 MB) + the wait for the connection
           timeout 360 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-host-1 | grep -q healthy; do sleep 5; done'
           timeout 360 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-host-2 | grep -q healthy; do sleep 5; done'
 
@@ -784,8 +788,9 @@ jobs:
             && echo "PASS: clusterioctl works with the external plugin installed" \
             || { echo "FAIL: clusterioctl broken after plugin install (duplicate @clusterio/lib?)"; exit 1; }
 
-      - name: Verify idempotent restart + boot-race guard
+      - name: Verify idempotent restart
         run: |
+          RESTARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           echo "=== Restart and verify no duplicate seeding ==="
           docker compose restart
           sleep 30
@@ -812,38 +817,34 @@ jobs:
             && echo "PASS: host-1 can still read its token as clusterio" \
             || { echo "FAIL: 0600 locked host-1 out of its own token"; exit 1; }
 
-          echo "=== Boot-race guard completed on both hosts (2nd run = post-restart) ==="
+          echo "=== Both hosts report their connection after the restart ==="
           for h in clusterio-host-1 clusterio-host-2; do
-            timeout 330 bash -c "until [ \"\$(docker logs $h 2>&1 | grep -c 'boot-race guard: complete')\" -ge 2 ]; do sleep 5; done" \
-              && echo "PASS: guard completed on $h after restart" \
-              || { echo "FAIL: guard did not complete on $h after restart"
-                   echo "--- stdout tail ---"; docker logs "$h" 2>&1 | tail -30
-                   echo "--- guard file log (discriminator: absent = never launched; present = stdout lost) ---"
-                   docker exec "$h" cat /clusterio/data/boot-race-guard.log 2>/dev/null || echo "(no guard log file)"
-                   exit 1; }
-            docker logs "$h" 2>&1 | grep "boot-race guard:" | tail -4
+            timeout 330 bash -c "until docker logs --since $RESTARTED_AT $h 2>&1 | grep -q 'connection check: finished'; do sleep 5; done" \
+              && docker logs --since "$RESTARTED_AT" "$h" 2>&1 | grep -q 'connection check: connected' \
+              && echo "PASS: $h is connected again" \
+              || { echo "FAIL: $h did not report its connection"; docker logs --since "$RESTARTED_AT" "$h" 2>&1 | tail -30; exit 1; }
+            # The check works with a copy of the cluster-admin login on the host's persistent
+            # data volume. It must be gone once the check has finished.
+            LEFT=$(docker exec "$h" find /clusterio/data -maxdepth 1 -name '.*-control.json*')
+            [ -z "$LEFT" ] && echo "PASS: $h holds no copy of the admin login" \
+              || { echo "FAIL: $h still holds a copy of the admin login: $LEFT"; exit 1; }
           done
 
-          echo "=== Derived admin-token copy cleaned up after the guard ==="
-          # .guard-control.json is a rewritten copy of the cluster-admin config.
-          # The guard removes it on every exit path; if it survives, the admin
-          # credential is sitting on the host's persistent data volume.
-          # Wait on the post-cleanup marker, NOT "complete" — the latter is logged
-          # inside the impl, before the wrapper's rm, so checking on it races.
-          for h in clusterio-host-1 clusterio-host-2; do
-            timeout 120 bash -c "until docker logs $h 2>&1 | grep -q 'derived control config removed'; do sleep 3; done" \
-              || { echo "FAIL: $h never reported cleanup"; docker logs "$h" 2>&1 | grep 'boot-race guard:' | tail -6; exit 1; }
-            docker exec "$h" test -e /clusterio/data/.guard-control.json \
-              && { echo "FAIL: $h still holds .guard-control.json after the guard completed"; exit 1; } \
-              || echo "PASS: $h cleaned up its derived admin-token copy"
+          echo "=== Each auto-start game starts once after a restart, with its plugins ==="
+          # An instance plugin that is skipped leaves no error, so the plugin's own line is
+          # what proves it. Both games load global_chat (seed-data/hosts/*/*/instance.json).
+          started() { docker logs --since "$RESTARTED_AT" "$1" 2>&1 | grep "\"instance_name\":\"$2\"" | grep -c "$3" || true; }
+          for pair in clusterio-host-1:TestInstance clusterio-host-2:TestInst2; do
+            h=${pair%:*}; game=${pair#*:}
+            for i in $(seq 1 36); do [ "$(started "$h" "$game" 'Hosting game at')" -ge 1 ] && break; sleep 5; done
+            # A game that is stopped and started again does so within seconds of the first start.
+            sleep 10
+            STARTS=$(started "$h" "$game" 'Hosting game at'); PLUGINS=$(started "$h" "$game" 'Loaded plugin global_chat')
+            [ "$STARTS" -eq 1 ] && [ "$PLUGINS" -eq 1 ] \
+              && echo "PASS: $game started once and loaded its plugins" \
+              || { echo "FAIL: $game started $STARTS time(s) and loaded global_chat $PLUGINS time(s)"
+                   docker logs --since "$RESTARTED_AT" "$h" 2>&1 | grep -v '"level":"server"' | tail -40; exit 1; }
           done
-
-          echo "=== TestInstance running after restart (guard bounces it if it raced) ==="
-          timeout 180 bash -c 'until docker exec clusterio-controller npx clusterioctl \
-            --config /clusterio/tokens/config-control.json \
-            instance list 2>/dev/null | grep "TestInstance" | grep -q "running"; do sleep 5; done' \
-            && echo "PASS: TestInstance running after restart" \
-            || { echo "FAIL: TestInstance not running after restart"; exit 1; }
 
       - name: Show logs on failure
         if: failure()

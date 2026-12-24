@@ -214,10 +214,11 @@ try {
     assert.equal(await exitCodeOf(setup,"controller without an admin name"),1);
     assert.match(logsOf(setup),/ERROR: INIT_CLUSTERIO_ADMIN is not set/);
     boot(forgotten);await complete(/First run detected/);
-    // Killed in the last step.
-    const killed=volumesFor("killed");
-    boot(killed);
-    await until(()=>/Generating control config/.test(logsOf(setup)),"last step of the first setup");
+    // Killed in the last step, which this npx holds up.
+    const killed=volumesFor("killed"), held=join(directory,"held-npx");
+    writeFileSync(held,'#!/bin/sh\ncase "$*" in *create-ctl-config*) echo "held in the last step"; exec sleep 600;; esac\nexec /usr/local/bin/npx "$@"\n',{mode:0o755});
+    boot(killed,["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",held+":/usr/local/sbin/npx:ro"]);
+    await until(()=>/held in the last step/.test(logsOf(setup)),"last step of the first setup");
     docker("kill",setup);
     boot(killed);await complete(/First run detected/);
     // A mistake in a seeded database file: correcting the file is enough.

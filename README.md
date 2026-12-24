@@ -145,7 +145,9 @@ Follow the [migration steps](docs/consumer-integration.md#persistent-state-and-m
 The first start also creates what is in `seed-data/`: two example games, `TestInstance` on
 `clusterio-host-1` and `TestInst2` on `clusterio-host-2`, and the mod Squeak Through 2 in the default
 mod pack. Both games start and are not listed publicly. To begin without them, delete the
-folders in `seed-data/hosts/` and the zip in `seed-data/mods/` before step 5.
+folders in `seed-data/hosts/` and the zip in `seed-data/mods/` before step 5. Without a game on
+`clusterio-host-1` the setup exports no icons for the web interface;
+[export them later](docs/asset-export.md#running-the-export-export_host).
 
 ---
 

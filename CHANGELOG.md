@@ -20,6 +20,8 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   - A wrong `DEFAULT_FACTORIO_VERSION` was reported without the reason, and the setup was marked
     as complete, so correcting the value did nothing. The log now has Clusterio's reason, no
     instances are created, and the next start tries again.
+  - A pack of your own with "Space Age" in its name gets its DLC mods for Factorio 2.0 too. When
+    they can't be enabled, that is an `ERROR` and the next start tries again.
   - When the pack could not be made the default, the container stopped without a message and
     started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
 

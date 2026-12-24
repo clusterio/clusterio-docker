@@ -107,8 +107,15 @@ refused() { [ "$rc" -eq 1 ] && [ -z "$id" ] && says "for Factorio 'v2.1'" && say
 check "a pack that Clusterio refuses to create shows the value and the reason" refused
 
 run "resolve_default_mod_pack true" STUB_FAIL="mod-pack edit" STUB_ERR="Mod recycler does not exist"
-no_dlc() { ok && [ "$id" = 77 ] && says "WARNING: could not enable the DLC mods" && says "Mod recycler does not exist"; }
-check "DLC mods that can't be enabled are a warning with the reason, and the pack is used" no_dlc
+no_dlc() { [ "$rc" -eq 1 ] && says "ERROR: could not enable the DLC mods" && says "Mod recycler does not exist" && [ -e "$WORK/begun" ]; }
+check "DLC mods that can't be enabled are a failure with the reason, which the next start repeats" no_dlc
+
+run "resolve_default_mod_pack true" DEFAULT_FACTORIO_VERSION=2.0
+older() { ok && grep -q "mod-pack edit 77 --enable-mods space-age elevated-rails quality --config" <<<"$calls"; }
+check "a pack for Factorio 2.0 gets the three DLC mods that exist there" older
+run "resolve_default_mod_pack true" DEFAULT_FACTORIO_VERSION=2.1.28
+newer() { ok && grep -q "quality recycler --config" <<<"$calls"; }
+check "a pack for a 2.1 patch version gets all four" newer
 
 run "MOD_PACK_ID=42; set_default_mod_pack"
 was_set() { ok && grep -q "controller config set controller.default_mod_pack_id 42" <<<"$calls"; }

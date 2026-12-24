@@ -52,7 +52,7 @@ resolve_default_mod_pack() {
   fi
   if [ "$lookup_rc" -eq 0 ]; then
     # Created by an earlier start that got no answer or was stopped before the DLC mods.
-    if [ "$(cat "$MOD_PACK_BEGUN" 2>/dev/null)" = "$DEFAULT_MOD_PACK" ]; then enable_dlc_mods; fi
+    if [ "$(cat "$MOD_PACK_BEGUN" 2>/dev/null)" = "$DEFAULT_MOD_PACK" ]; then enable_dlc_mods || return 1; fi
     return 0
   elif [ "$may_create" != true ]; then
     return 0
@@ -77,14 +77,18 @@ resolve_default_mod_pack() {
 enable_dlc_mods() {
   # Enable DLC mods if the pack name contains "Space Age" (Clusterio creates
   # builtin DLC mods as disabled by default — this enables them explicitly).
-  # recycler is included because space-age + quality hard-depend on it in
-  # Factorio 2.1.x; without it the save fails to load and every consumer ends
-  # up patching this list downstream.
+  # Factorio 2.1 has a fourth one, recycler, which space-age and quality need there;
+  # Clusterio refuses the whole change when a mod is unknown to the pack's version.
+  local mods=(space-age elevated-rails quality)
+  if [ "$(printf '%s\n' 2.1 "$DEFAULT_FACTORIO_VERSION" | sort -V | head -n 1)" = 2.1 ]; then mods+=(recycler); fi
   if grep -qi "space.age" <<<"$DEFAULT_MOD_PACK"; then
-    echo "  Enabling DLC mods (space-age, elevated-rails, quality, recycler)..."
-    # Not a failure: a pack that lacks a DLC mod can be edited in the web UI.
-    mod_pack_ctl mod-pack edit "$MOD_PACK_ID" --enable-mods space-age elevated-rails quality recycler \
-      || echo "  WARNING: could not enable the DLC mods, so mod pack '$DEFAULT_MOD_PACK' has none of them: $CTL_REASON" >&2
+    echo "  Enabling DLC mods (${mods[*]})..."
+    # A failure, because a Space Age save would lose what belongs to them. The note stays, so
+    # the next start tries again.
+    if ! mod_pack_ctl mod-pack edit "$MOD_PACK_ID" --enable-mods "${mods[@]}"; then
+      echo "ERROR: could not enable the DLC mods of mod pack '$DEFAULT_MOD_PACK': $CTL_REASON" >&2
+      return 1
+    fi
   fi
   gosu clusterio rm -f "$MOD_PACK_BEGUN"
 }

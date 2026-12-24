@@ -20,7 +20,9 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 - **Docs.** The examples in the README and in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup) give a host time to save
   its games when it is stopped (`--stop-timeout 120`, `stop_grace_period: 120s`). Docker's default is
-  10 seconds. If you copied an earlier version of them, add it.
+  10 seconds. If you copied an earlier example, add the timeout and
+  [keep the original host data mount](README.md#replacing-a-standalone-host) so your saves
+  stay attached. The one-host Compose example now mounts only that host's seed folder.
 
 ## 2026-12-24
 

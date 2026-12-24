@@ -153,6 +153,9 @@ folders in `seed-data/hosts/` and the zip in `seed-data/mods/` before step 5. Wi
 
 ## Standalone Usage
 
+**Replacing an existing host?** [Keep its current data mount](#replacing-a-standalone-host)
+before using the commands below. The numbered volume names are for new hosts.
+
 The containers find each other by name in a network of their own:
 
 ```bash
@@ -191,6 +194,32 @@ docker run -d \
 
 > **`--stop-timeout`**: stopping a host saves every game first. Docker waits only 10 seconds
 > unless told otherwise, and then kills the container, possibly in the middle of a save.
+
+### Replacing a standalone host
+
+The old examples used `host-data`. Docker creates an empty volume if you give it a new
+name such as `host-1-data` or `host-3-data`. The host can reconnect under the same ID with none of its
+saves. **Reuse the original mount. No volume rename or data transfer is needed.**
+
+1. On the host machine, replace `OLD_HOST` with the existing container name. Record the
+   mount for `/clusterio/data` before removing anything.
+   ```bash
+   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/clusterio/data"}}{{.Type}} {{.Name}} {{.Source}}{{end}}{{end}}' OLD_HOST
+   ```
+   For a volume, use its name (for example `-v host-data:/clusterio/data`). For a bind mount,
+   use the same source directory. If there is no match, stop here and recover the data from
+   the old container before replacing it.
+2. Stop the old host with `docker stop -t 120 OLD_HOST`. Check that it finished saving.
+   Back up the data to a new, private directory with `docker cp OLD_HOST:/clusterio/data ./host-backup`.
+   Verify the config and saves in the backup. The config contains a token.
+   Back up any custom storage outside that directory separately.
+3. Keep the old container stopped. Use `docker create` in place of `docker run -d`, give the
+   replacement a free container name and keep the original `HOST_NAME`, credentials, port
+   mappings and data mount. Run the inspection above on the new container. If the volume
+   name or bind source differs, **do not start it**.
+4. Start the replacement with `docker start NEW_HOST`. Check the host ID, instance assignments
+   and latest saves. Keep the backup and old container until verified. To roll back, stop the
+   replacement before restarting the old host. Never run both against the same data.
 
 ---
 
@@ -376,6 +405,9 @@ volume and are gone.
 ### Option 2: Explicit Token (Remote Host)
 
 For a host that does not mount the shared tokens volume:
+
+> If replacing a host, [reuse its existing data mount](#replacing-a-standalone-host).
+> Use `host-3-data` below only for a new host or one already using that volume.
 
 1. Raise `HOST_COUNT` on the controller to cover the host and recreate the controller.
 2. Read the token the controller issued:

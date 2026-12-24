@@ -40,6 +40,10 @@ image: ghcr.io/clusterio/clusterio-docker-host:latest
 
 ## Compose Setup
 
+This example runs one host. It mounts only the first host's seed folder so the repository's
+second example game stays on disk without holding up seeding. For another host, add its
+service and matching seed mount, then increase `HOST_COUNT` before the first start.
+
 ```yaml
 services:
   clusterio-controller:
@@ -53,7 +57,9 @@ services:
       - controller-static:/clusterio/static
       - controller-logs:/clusterio/logs
       - shared-tokens:/clusterio/tokens
-      - ./seed-data:/clusterio/seed-data:ro
+      - ./seed-data/controller/database:/clusterio/seed-data/controller/database:ro
+      - ./seed-data/mods:/clusterio/seed-data/mods:ro
+      - ./seed-data/hosts/clusterio-host-1:/clusterio/seed-data/hosts/clusterio-host-1:ro
       # External plugins — MUST be read-write (npm install runs inside):
       - ./plugins:/clusterio/external_plugins
     environment:
@@ -109,7 +115,7 @@ volumes:
 To wait for the seeded instances after a first `docker compose up -d`, in PowerShell or bash:
 
 ```bash
-docker exec clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
+docker compose exec -T clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
 ```
 
 Exit code 0 means that the first setup is complete. 124 means that it was not within 1800

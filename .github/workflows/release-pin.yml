@@ -2,8 +2,7 @@ name: Publish revision pin
 
 # A revision pin is not built. Pushing the git tag <CLUSTERIO_VERSION>.r<N> (e.g. 2.1.2.r3)
 # gives the two images docker-build.yml published from `main` for the tagged commit a second,
-# immutable tag, then creates the GitHub Release. The pin is therefore the image that run
-# accepted, byte for byte.
+# immutable tag, then creates the GitHub Release and promotes its pins to :stable.
 #
 # The separator before "r<N>" MUST be "." not "-". A hyphen makes "27-r1" a single
 # alphanumeric SemVer prerelease identifier, which SemVer-aware tooling (Renovate,
@@ -43,24 +42,22 @@ jobs:
           V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
           test -n "$V" \
             || { echo "::error::Could not resolve CLUSTERIO_VERSION from Dockerfile.host (ARG line reformatted or renamed?)"; exit 1; }
-          case "$T" in
-            "$V".r[0-9]*) echo "OK: tag '$T' pins CLUSTERIO_VERSION '$V'";;
-            *) echo "::error::Git tag '$T' must be '<CLUSTERIO_VERSION>.r<N>' with CLUSTERIO_VERSION=$V (from Dockerfile.host). Bump the Dockerfiles or fix the tag."; exit 1;;
-          esac
+          [[ "$T" == "$V".r* && "${T#"$V".r}" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::Expected $V.r<N> with a positive revision number."; exit 1; }
 
       # A tag pushed right after a merge arrives while that commit's `main` run is still
       # building the images. Wait for it; if it fails, so does this job.
-      - name: Wait for this commit's main run, if it is still going
+      - name: Require a successful main run for the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           COMMIT=$(git rev-parse HEAD)
           RUN=$(gh run list --workflow docker-build.yml --branch main --event push --commit "$COMMIT" \
-            --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty')
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           if [ -z "$RUN" ]; then
-            echo "No main run of $COMMIT is in progress."
-            exit 0
+            echo "::error::No main build found for $COMMIT. Retry after the main build starts."
+            exit 1
           fi
           echo "Waiting for main run $RUN of $COMMIT to publish its images..."
           # Polled with `gh run view --json`, which needs only `actions: read`. `gh run
@@ -126,9 +123,45 @@ jobs:
           V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
           [ -n "$V" ] || { echo "::error::Could not read CLUSTERIO_VERSION from Dockerfile.host."; exit 1; }
           bash .github/scripts/release-notes.sh "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > changes.md
+          source scripts/factorio-track.sh
           {
             echo "Images: \`${REGISTRY}/${CONTROLLER_IMAGE}:${TAG}\` and \`${REGISTRY}/${HOST_IMAGE}:${TAG}\` — immutable pin on Clusterio **${V}**. Upstream notes: https://github.com/clusterio/clusterio/releases/tag/v${V}."
+            echo "New Compose seeds on this pin default to Factorio **$STABLE_FACTORIO_VERSION**. Set \`FACTORIO_VERSION\` to choose another version."
             echo
             cat changes.md
           } > release-notes.md
           gh release create "$TAG" --verify-tag --title "$TAG — Clusterio $V" --notes-file release-notes.md
+
+  stable:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: promote-stable-images
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the latest published revision to stable by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          # A retry of an older release must never move :stable backwards.
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$TAG" != "$latest" ]; then
+            echo "Skipping $TAG because the latest published release is $latest."
+            exit 0
+          fi
+          bash .github/scripts/pin-main-images.sh --promote-stable "$TAG" "$(git rev-parse HEAD)" \
+            "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -6,25 +6,30 @@ How to use clusterio-docker images in a downstream project.
 
 | Tag | Source | Use Case |
 |-----|--------|----------|
-| `latest` / `main` | npm registry (`@clusterio/*`), pinned to **`2.1.2`** — **moves** as the docker layer rebuilds | Stable, published Clusterio (newest) |
+| `latest` / `main` | Accepted main build of Clusterio **`2.1.2`** | Follow accepted changes |
+| `stable` | Same controller and host digests as the latest published production pin | Follow releases |
 | `2.1.2` | Same as `latest` — the bundled Clusterio version; **moves** on rebuild | Track a Clusterio version |
 | `2.1.2.rN` | An **immutable** revision pin (cut from a git tag; the same digest `main` had at that commit); `.rN` bumps for docker-layer fixes on the same Clusterio version | **Production — pin this** |
 | `<branch>` | Built from fork branch `solarcloud7/clusterio:<branch>` on a **non-main branch push** (falls back to the fork's default branch, `master`). PRs into `main` and `main` build the `release` target. | `custom`/fork builds (a `factorio-*` line for a Factorio version the npm release does not support) |
 
 ```yaml
 # Example: pull the stable images
-image: ghcr.io/clusterio/clusterio-docker-controller:latest
-image: ghcr.io/clusterio/clusterio-docker-host:latest
+image: ghcr.io/clusterio/clusterio-docker-controller:stable
+image: ghcr.io/clusterio/clusterio-docker-host:stable
 ```
 
-> **Production: pin `:<version>.rN`, not `:latest` or the bare version.** `:latest`,
-> `:main`, and `:<version>` are **moving** tags — a rebuild replaces them in place, so an
+> **Pin `:<version>.rN` for repeatable deployments.** `:latest`,
+> `:main`, `:stable` and `:<version>` are **moving** tags, so an
 > unpinned `docker compose up -d`/`pull` can change the running image (and its lineage)
 > under you. Only `:<version>.rN` is immutable. This repo's default `docker-compose.yml`
 > uses `:latest` for zero-config first runs; override `CLUSTERIO_IMAGE_TAG=<version>.rN` in
 > `.env` for anything you depend on.
 
 **Supported baseline.** Use Clusterio 2.1.1 or newer for the controller and every host.
+
+The [release track](../README.md#choose-a-release-track) also supplies the default for new seed
+games and the downloaded client. Pass the same `CLUSTERIO_IMAGE_TAG` to each container.
+Override it for the game alone with `FACTORIO_VERSION`. Existing games retain their settings.
 The images require host pairing and JSON output from `clusterioctl`. Upgrades from earlier
 versions are unsupported.
 
@@ -39,7 +44,7 @@ service and matching seed mount, then increase `HOST_COUNT` before the first sta
 ```yaml
 services:
   clusterio-controller:
-    image: ghcr.io/clusterio/clusterio-docker-controller:latest
+    image: ghcr.io/clusterio/clusterio-docker-controller:${CLUSTERIO_IMAGE_TAG:-latest}
     hostname: clusterio-controller          # MUST stay as-is (hosts connect to this)
     ports:
       - "8080:8080"
@@ -55,6 +60,8 @@ services:
       # External plugins — MUST be read-write (npm install runs inside):
       - ./plugins:/clusterio/external_plugins
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
       - INIT_CLUSTERIO_ADMIN=your_username  # Required on first run
       - HOST_COUNT=1                        # Hosts clusterio-host-1..N the controller issues tokens for
       - EXPORT_HOST=1                       # N of the clusterio-host-N with the game client (0 = skip)
@@ -63,7 +70,7 @@ services:
     stop_grace_period: 30s                  # Time to save its database; Docker's default is 10s
 
   clusterio-host-1:
-    image: ghcr.io/clusterio/clusterio-docker-host:latest
+    image: ghcr.io/clusterio/clusterio-docker-host:${CLUSTERIO_IMAGE_TAG:-latest}
     hostname: clusterio-host-1              # MUST follow clusterio-host-N pattern
     depends_on:
       clusterio-controller:
@@ -76,6 +83,9 @@ services:
       - ./seed-data/mods:/clusterio/seed-mods:ro    # Pre-cache mods on host
       - ./plugins:/clusterio/external_plugins       # Must be read-write
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
+      - FACTORIO_CLIENT_TAG=${FACTORIO_CLIENT_TAG:-}
       - HOST_NAME=clusterio-host-1
       - FACTORIO_USERNAME=${FACTORIO_USERNAME}       # Triggers runtime client download
       - FACTORIO_TOKEN=${FACTORIO_TOKEN}

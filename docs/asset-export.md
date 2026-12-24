@@ -36,7 +36,7 @@ At startup, a host with credentials and **without** `SKIP_CLIENT=true` downloads
 client release into the `factorio-client` volume.
 
 - `FACTORIO_CLIENT_BUILD` — `expansion` (default, includes Space Age) or `alpha` (base game).
-- `FACTORIO_CLIENT_TAG` — `stable` (default) or a specific version.
+- `FACTORIO_CLIENT_TAG` overrides the download selected by `FACTORIO_VERSION` or the [release track](../README.md#choose-a-release-track).
 - The token is passed to curl via a **stdin config** (`-K -`), so it never appears in the
   process list.
 - Create the volume once before first use: `docker volume create factorio-client`.
@@ -56,7 +56,7 @@ exists for offline/private images — prefer the runtime path. If you do bake, c
 
 ## Updating a cached client
 
-The example games follow `stable`. With credentials, the host looks up the requested release
+With credentials, the host looks up the requested release
 at startup. A matching client avoids the large download. New releases go under
 `/opt/factorio-client/versions/<build>/<version>`. Older direct installs remain in place.
 Allow space for each release and its temporary archive. Nothing prunes older clients

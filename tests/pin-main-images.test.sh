@@ -102,4 +102,30 @@ reset
 if pin 9.9.9.r1 "$A" "$C" registry.test/x-missing; then fail "a missing image was accepted"; fi
 [ "$(created)" = 0 ] || fail "something was tagged"
 
+echo "8: stable moves to the released pair even if main has advanced, and retries are harmless"
+reset
+pin 9.9.9.r1 "$A" "$C" "$H" || fail "first release failed"
+[ ! -f "$STATE/$(key "$C:stable")" ] || fail "immutable pin moved stable before release"
+publish "$C" c2 "$B"; publish "$H" h2 "$B"
+pin --promote-stable 9.9.9.r1 "$A" "$C" "$H" || fail "could not promote the first release"
+[ "$(tag_of "$C:stable")" = sha256:c1 ] && [ "$(tag_of "$H:stable")" = sha256:h1 ] || fail "stable followed main"
+pin 9.9.9.r2 "$B" "$C" "$H" || fail "second release failed"
+pin --promote-stable 9.9.9.r2 "$B" "$C" "$H" || fail "could not advance stable"
+pin --promote-stable 9.9.9.r2 "$B" "$C" "$H" || fail "promotion retry failed"
+[ "$(created)" = 8 ] && [ "$(tag_of "$C:stable")" = sha256:c2 ] && [ "$(tag_of "$H:stable")" = sha256:h2 ] || fail "wrong stable tags"
+[ "$(tag_of "$C:9.9.9.r1")" = sha256:c1 ] && [ "$(tag_of "$H:9.9.9.r1")" = sha256:h1 ] || fail "old pins moved"
+
+echo "9: missing or mismatched pins, unreadable aliases and invalid tags block promotion"
+reset
+pin 9.9.9.r1 "$A" "$C" "$H" || fail "release failed"
+if pin --promote-stable 9.9.9.r1 "$B" "$C" "$H"; then fail "wrong revision promoted"; fi
+if STUB_UNREADABLE="$H:stable" pin --promote-stable 9.9.9.r1 "$A" "$C" "$H"; then fail "unreadable stable ignored"; fi
+if pin --promote-stable 9.9.9.r1 "$A" "$C" registry.test/missing; then fail "missing pin ignored"; fi
+for tag in stable latest 9.9.9.r0 9.9.9.r1junk 9.9.9-beta.r1; do
+  if pin --promote-stable "$tag" "$A" "$C" "$H"; then fail "invalid stable source $tag"; fi
+done
+[ "$(created)" = 2 ] || fail "refused promotion changed a tag"
+if STUB_WRAPS_IN_INDEX=1 pin --promote-stable 9.9.9.r1 "$A" "$C" "$H"; then fail "alias read-back mismatch accepted"; fi
+pin --promote-stable 9.9.9.r1 "$A" "$C" "$H" || fail "could not repair an interrupted promotion"
+[ "$(tag_of "$C:stable")" = sha256:c1 ] && [ "$(tag_of "$H:stable")" = sha256:h1 ] || fail "retry left a split pair"
 echo "PASS: pin-main-images"

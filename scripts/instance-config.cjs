@@ -24,7 +24,10 @@ function parse(buffer) {
     throw new Error("instance.auto_start must be true or false, without quotes");
   return config;
 }
-function settings(config) {
+function settings(config, defaultVersion) {
+  if (defaultVersion && (config["factorio.version"] == null || config["factorio.version"] === "")) {
+    config = {...config, "factorio.version": defaultVersion};
+  }
   return Object.entries(config)
     .filter(([name, value]) => !NOT_APPLIED.has(name) && value !== null && value !== "")
     .map(([name, value]) => [name, typeof value === "object" ? JSON.stringify(value) : String(value)]);
@@ -33,9 +36,10 @@ module.exports = { parse, settings };
 if (require.main === module) {
   const [mode, file] = process.argv.slice(2);
   try {
-    const config = parse(fs.readFileSync(file));
+    // A save-only seed can also inherit the release track.
+    const config = mode === "settings" && file === "" ? {} : parse(fs.readFileSync(file));
     if (mode === "auto-start") process.stdout.write(String(config["instance.auto_start"] ?? ""));
-    else if (mode === "settings") process.stdout.write(settings(config).flat().map(text => text + "\0").join(""));
+    else if (mode === "settings") process.stdout.write(settings(config, process.env.FACTORIO_VERSION).flat().map(text => text + "\0").join(""));
     else throw new Error("Usage: instance-config.cjs auto-start|settings FILE");
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

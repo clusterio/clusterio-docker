@@ -230,6 +230,7 @@ mark_ready() { touch "$DATA_DIR/.seed-healthy"; echo "Controller is ready for it
 # only while the cluster is being set up.
 DEFAULT_MOD_PACK="${DEFAULT_MOD_PACK:-Base Game 2.1}"
 DEFAULT_FACTORIO_VERSION="${DEFAULT_FACTORIO_VERSION:-2.1}"
+source /scripts/factorio-track.sh
 source /scripts/default-mod-pack.sh
 MOD_PACK_READY=true
 resolve_default_mod_pack "$NEEDS_SEEDING" || MOD_PACK_READY=false

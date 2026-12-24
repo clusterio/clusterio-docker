@@ -72,6 +72,7 @@ fi
 # A skipped client must not look up a release or touch the client volume.
 CLIENT_DIR=""
 if [ "${SKIP_CLIENT:-false}" != "true" ]; then
+    source /scripts/factorio-track.sh
     source /scripts/download-client.sh
     select_client "${FACTORIO_CLIENT_VOLUME_DIR:-/opt/factorio-client}" "${FACTORIO_CLIENT_HOME:-/opt/factorio-client}" /run/clusterio-clients
 fi

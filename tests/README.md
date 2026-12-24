@@ -20,12 +20,12 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod, and none of a mod with a zip that could not be uploaded; what is reported when an upload, the mod pack or the change to it fails |
 | `default-mod-pack.test.sh` | `scripts/default-mod-pack.sh` | A mod pack is created only when the controller lists none of that name; what is reported when it can't be found, created or set |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
-| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |
+| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Immutable revision pins, moving both stable aliases by digest, refusals, read-back and recovery after a partial promotion |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
-| `client-cache.test.cjs` | `scripts/download-client.sh`, example seeds | Stable selection, cache reuse, version pins, offline startup, side-by-side updates and retry after a mismatched archive |
+| `client-cache.test.cjs` | `scripts/factorio-track.sh`, `scripts/download-client.sh`, example seeds | Track selection and overrides, cache reuse, version pins, offline startup, side-by-side updates and retry after a mismatched archive |
 | `download-client.test.cjs` | `scripts/download-client.sh` | What a game client download does on each answer of a local HTTP server: what is resumed, how long it waits before the next request, and what is sent only once. What is left after unpacking, also from a damaged archive or when the host is stopped |
 | `factorio-cache.test.cjs` | `tools/factorio-cache/server.cjs` | What the local download cache asks factorio.com for, what it keeps, and what a client gets while a file arrives, after a failure and from the cache |
 | `host-config.test.cjs` | `scripts/configure-host.cjs` | Which token, id, name and paths a host is configured with |

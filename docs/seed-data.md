@@ -233,7 +233,9 @@ Windows PowerShell 5.1 garbles letters such as "ö" in the copy. PowerShell 7 an
 }
 ```
 
-> **`factorio.version`**: The examples use `stable`. Clusterio resolves the channel each
+> **`factorio.version`**: This example explicitly chooses the stable game channel.
+> The shipped examples omit this field to inherit `FACTORIO_VERSION` or the
+> [release track](../README.md#choose-a-release-track). Clusterio resolves a channel each
 > time the game starts. A partial version like `2.1` can select an experimental build.
 > A headless host downloads the requested version. A full client host checks for updates
 > at host startup. [Refresh the client](asset-export.md#updating-a-cached-client) if a new

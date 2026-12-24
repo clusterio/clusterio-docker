@@ -27,6 +27,15 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **`EXPORT_HOST=` left empty in `.env` means no export,** as the docs said. `docker-compose.yml` made
+  it 1. If you have that line and want the export, set it to `1` or remove the line.
+- **`.env.example` no longer offers `CLUSTERIO_HOST_TOKEN`.** `.env` reaches every host, and two hosts
+  with the same token cannot both connect. Set it under `environment:` of its host.
+- **Docs.** The README lists the settings that count only on the controller's first start, and how
+  to change them later.
+
+## 2026-12-24
+
 - **The controller is healthy before it creates the seeded instances.** Controller image, for
   compose files without a `healthcheck` of their own for the controller, such as the example in
   [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only

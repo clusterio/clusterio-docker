@@ -104,7 +104,7 @@ seed-data/
 **How it works:**
 
 1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (a mod the controller already has is replaced; an upload that fails is tried two more times, then logged as an `ERROR` with the reason, and the others continue). While the cluster is being set up, no instances are created until every mod is there, because Factorio removes from a save what belongs to a missing mod
-2. Uploaded mods are automatically **added to the default mod pack** (`DEFAULT_MOD_PACK` env var, e.g., "Space Age 2.1"). A mod with a zip that could not be uploaded is left out, because an instance starts only if the controller has every mod of its pack; an entry that is already in the pack stays as it is
+2. Uploaded mods are added to the pack named by `DEFAULT_MOD_PACK` (for example, "Space Age 2.1"). Until initial seeding completes, the controller creates this pack if missing and sets it as the default on each start. [After seeding](../README.md#changing-default_mod_pack-after-first-run), the named pack must already exist and may differ from the cluster default. If a zip fails to upload, the pack's existing entry for that mod stays unchanged.
 3. **Hosts** pre-cache mods locally from the same seed-data mount on every startup — no network download needed
 4. **Instances** automatically get symlinks to the host's cached mods when they start
 

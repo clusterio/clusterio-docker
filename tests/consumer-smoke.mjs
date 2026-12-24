@@ -216,10 +216,13 @@ try {
     boot(forgotten);await complete(/First run detected/);
     // Killed in the last step, which this npx holds up.
     const killed=volumesFor("killed"), held=join(directory,"held-npx");
-    writeFileSync(held,'#!/bin/sh\ncase "$*" in *create-ctl-config*) echo "held in the last step"; exec sleep 600;; esac\nexec /usr/local/bin/npx "$@"\n',{mode:0o755});
-    boot(killed,["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",held+":/usr/local/sbin/npx:ro"]);
-    await until(()=>/held in the last step/.test(logsOf(setup)),"last step of the first setup");
-    docker("kill",setup);
+    writeFileSync(held,'#!/bin/sh\ncase "$*" in *"config set ctl.controller_url"*) echo "held in the last step"; exec sleep 600;; esac\nexec /usr/local/bin/npx "$@"\n',{mode:0o755});
+    const killInLastStep=async volumeSet=>{
+      boot(volumeSet,["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",held+":/usr/local/sbin/npx:ro"]);
+      await until(()=>/held in the last step/.test(logsOf(setup)),"last step of the setup");
+      docker("kill",setup);
+    };
+    await killInLastStep(killed);
     boot(killed);await complete(/First run detected/);
     // A mistake in a seeded database file: correcting the file is enough.
     const typo=volumesFor("typo"), seeds=join(directory,"first-setup-seeds"), users=join(seeds,"controller","database","users.json");
@@ -236,6 +239,8 @@ try {
       "-c","chown clusterio:clusterio /clusterio/data && gosu clusterio "+cli+"create && gosu clusterio "+cli+"set controller.name kept-name");containers.push(prepare);
     docker("start","-a",prepare);
     assert.equal(JSON.parse(docker("inspect",prepare))[0].State.ExitCode,0,"could not prepare the stuck volume");
+    // The repair can be stopped too.
+    await killInLastStep(stuck);
     boot(stuck);await complete(/The first setup of this controller was not finished/);
     assert.equal(local(setup,"controller","config","show","controller.name"),"kept-name");
     remove(setup);

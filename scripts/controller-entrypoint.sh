@@ -52,7 +52,9 @@ install_npm_plugins
 # and without a name for the admin there is nothing to repair with, but the controller can run.
 FIRST_RUN=false
 SETUP_CONFIG="$CONFIG_PATH.setup"
-if [ -f "$CONFIG_PATH" ] && [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ] \
+# A repair that was stopped itself leaves the file under its other name.
+if [ -f "$CONFIG_PATH" ] \
+   && { [ -f "$SETUP_CONFIG" ] || { [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ]; }; } \
    && { [ -n "$INIT_CLUSTERIO_ADMIN" ] || [ ! -s "$DATA_DIR/database/users.json" ]; }; then
   echo "The first setup of this controller was not finished. Doing it again..."
   FIRST_RUN=true

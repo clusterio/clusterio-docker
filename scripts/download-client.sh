@@ -141,6 +141,11 @@ install_client_archive() {
         exit 1
     fi
 
+    if [ -n "${4:-}" ] && ! client_matches "$staging" "$4" "$5"; then
+        rm -rf "$staging" "$archive"
+        echo "ERROR: downloaded game client does not contain the requested Factorio $4 ($5). Cached versions are unchanged." >&2
+        exit 1
+    fi
     chown -R "$owner" "$staging"
     while IFS= read -r -d '' entry; do
         rm -rf "${target:?}/${entry##*/}"
@@ -151,4 +156,113 @@ install_client_archive() {
     rm -rf "$staging" "$archive"
     chown "$owner" "$target"
     trap - TERM INT
+}
+
+# Use the same version source as Clusterio. Resolve a moving channel before
+# downloading so a resumed archive can never mix two releases.
+client_release() {
+    local channel="$1" build="$2"
+    if [ "$channel" = latest ]; then channel=experimental; fi
+    curl -fsS --max-time 15 https://factorio.com/api/latest-releases |
+        node -e '
+            try {
+                const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                const version = data[process.argv[1]]?.[process.argv[2]];
+                if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) process.exit(1);
+                console.log(version);
+            } catch { process.exit(1); }
+        ' "$channel" "$build"
+}
+
+# Clusterio reads the first Version line in the changelog, too.
+client_version() {
+    [ -x "$1/bin/x64/factorio" ] && [ -f "$1/data/changelog.txt" ] || return 1
+    awk -F: 'tolower($1) == "version" { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$1/data/changelog.txt"
+}
+
+client_matches() {
+    local installed=alpha
+    if [ -f "$1/data/space-age/info.json" ]; then installed=expansion; fi
+    [ "$installed" = "$3" ] && [ "$(client_version "$1")" = "$2" ]
+}
+
+# Preserve direct installs from previous images. New clients go alongside
+# them, never over a working copy. A pinned instance can still use its binary.
+select_client() {
+    local volume="$1" image="$2" index="$3"
+    local tag="${FACTORIO_CLIENT_TAG:-stable}" build="${FACTORIO_CLIENT_BUILD:-expansion}"
+    local direct="" version target archive dir lock wanted=""
+    local -A clients=()
+    CLIENT_DIR=""
+    case "$build" in
+        alpha|expansion) ;;
+        *) echo "ERROR: FACTORIO_CLIENT_BUILD must be alpha or expansion" >&2; return 1 ;;
+    esac
+    local cache="$volume/versions/$build"
+    if [ -x "$volume/bin/x64/factorio" ]; then direct="$volume"
+    elif [ -x "$image/bin/x64/factorio" ]; then direct="$image"
+    fi
+    if [ -n "$direct" ]; then
+        version=$(client_version "$direct") || version=""
+        if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then clients[$version]="$direct"; fi
+        CLIENT_DIR="$direct"
+    fi
+    for dir in "$cache"/*; do
+        version=${dir##*/}
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+        if client_matches "$dir" "$version" "$build"; then clients[$version]="$dir"; fi
+    done
+
+    if [ -n "$FACTORIO_USERNAME" ] && [ -n "$FACTORIO_TOKEN" ]; then
+        if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            wanted="$tag"
+        elif [[ "$tag" = stable || "$tag" = experimental || "$tag" = latest ]]; then
+            if ! wanted=$(client_release "$tag" "$build"); then
+                wanted=""
+                if [ -z "$direct" ] && [ "${#clients[@]}" -eq 0 ]; then
+                    echo "ERROR: cannot resolve Factorio $tag and no client is cached. Check access to factorio.com or pin FACTORIO_CLIENT_TAG." >&2
+                    return 1
+                fi
+                echo "WARNING: cannot resolve Factorio $tag. Keeping cached clients. An instance requiring a missing version cannot start." >&2
+            fi
+        else
+            echo "ERROR: FACTORIO_CLIENT_TAG must be stable, experimental, latest or X.Y.Z" >&2
+            return 1
+        fi
+    elif [ -n "$direct" ] || [ "${#clients[@]}" -gt 0 ]; then
+        echo "Using cached Factorio clients without checking for updates. Supply Factorio credentials to refresh them."
+    fi
+
+    if [ -n "$wanted" ]; then
+        target="$cache/$wanted"
+        if [ -z "${clients[$wanted]:-}" ] || ! client_matches "${clients[$wanted]}" "$wanted" "$build"; then
+            mkdir -p "$cache"
+            # Another host sharing this volume may have finished while we waited.
+            exec {lock}<"$cache"
+            flock "$lock"
+            if ! client_matches "$target" "$wanted" "$build"; then
+                echo "Downloading Factorio game client (build=$build, version=$wanted)..."
+                archive="${TMPDIR:-/tmp}/factorio-$build-$wanted.tar.xz"
+                download_client_archive "$archive" <<EOF
+url = "https://factorio.com/get-download/$wanted/$build/linux64?username=${FACTORIO_USERNAME}&token=${FACTORIO_TOKEN}"
+EOF
+                install_client_archive "$archive" "$target" clusterio:clusterio "$wanted" "$build"
+            fi
+            exec {lock}<&-
+            clients[$wanted]="$target"
+        fi
+    fi
+
+    # A direct install hides every sibling from Clusterio. When several
+    # versions exist, expose only complete clients in a per-container index.
+    if [ "${#clients[@]}" -eq 1 ]; then
+        CLIENT_DIR="${clients[*]}"
+    elif [ "${#clients[@]}" -gt 1 ]; then
+        mkdir -p "$index"
+        find "$index" -maxdepth 1 -type l -delete
+        for version in "${!clients[@]}"; do
+            ln -s "${clients[$version]}" "$index/$version"
+        done
+        CLIENT_DIR="$index"
+    fi
 }

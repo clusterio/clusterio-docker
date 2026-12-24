@@ -17,7 +17,7 @@ On every start, `host-entrypoint.sh` resolves `factorio_directory` in this order
    preferred; survives `docker compose down -v`.
 2. **Image-baked client** (only if the image was built with `INSTALL_FACTORIO_CLIENT=true` —
    private images only).
-3. **Headless multi-version directory** — Clusterio auto-downloads the mod-pack's target
+3. **Headless multi-version directory** — Clusterio auto-downloads the instance's target
    headless version at runtime (no credentials needed).
 
 Setting `SKIP_CLIENT=true` on a host forces option 3 even when a client is present (the default
@@ -32,8 +32,8 @@ FACTORIO_USERNAME=your_username
 FACTORIO_TOKEN=your_token
 ```
 
-On next start, any host **without** `SKIP_CLIENT=true` that has no client yet downloads it into
-the `factorio-client` volume (one-time). Details that matter:
+At startup, a host with credentials and **without** `SKIP_CLIENT=true` downloads any missing
+client release into the `factorio-client` volume.
 
 - `FACTORIO_CLIENT_BUILD` — `expansion` (default, includes Space Age) or `alpha` (base game).
 - `FACTORIO_CLIENT_TAG` — `stable` (default) or a specific version.
@@ -53,6 +53,27 @@ exists for offline/private images — prefer the runtime path. If you do bake, c
 **BuildKit secrets**, not build args: `--secret id=factorio_username,env=FACTORIO_USERNAME
 --secret id=factorio_token,env=FACTORIO_TOKEN` (there are no `FACTORIO_CLIENT_USERNAME` /
 `FACTORIO_CLIENT_TOKEN` build args — see CLAUDE.md pitfall #8).
+
+## Updating a cached client
+
+The example games follow `stable`. With credentials, the host looks up the requested release
+at startup. A matching client avoids the large download. New releases go under
+`/opt/factorio-client/versions/<build>/<version>`. Older direct installs remain in place.
+Allow space for each release and its temporary archive. Nothing prunes older clients
+automatically, since a pinned game may still need one.
+
+If stable changes while the host is running, schedule a host restart before starting a
+game on the new release. Back up saves before upgrading. From the Compose project run
+`docker compose restart clusterio-host-1`, or `docker compose up -d clusterio-host-1` if
+you changed credentials or other settings. Then regenerate the export as described below.
+
+Without credentials the host reuses installed clients. If the release lookup fails, it
+warns and keeps cached clients, or stops if none are installed. A failed download or
+unpack leaves earlier versions in place. Correct the reported problem and restart.
+An instance requesting a missing version cannot run until that version is available.
+To keep a game on a known release, set both its `factorio.version` and the host's
+`FACTORIO_CLIENT_TAG` to the same full version. The mod pack's `DEFAULT_FACTORIO_VERSION`
+remains numeric.
 
 ## Running the export: `EXPORT_HOST`
 
@@ -74,9 +95,9 @@ are exported, but no icons are (the spritesheet is empty), so the web UI has no 
 host log has a WARN saying that the base game's icon files were not found.
 Seeding logs a NOTE when this happens. Once the host has a client, regenerate (below).
 
-Clusterio 2.1 can read the base game's icons from a full install of the same Factorio version
-under `host.factorio_directory`. These images keep the client as a direct install at
-`/opt/factorio-client` and point a headless host at `/opt/factorio`, so that path is not used.
+With one client, the host points `host.factorio_directory` at that install. With multiple
+versions, it builds a per-container directory of links at `/run/clusterio-clients` so
+Clusterio can find the matching client for each game. Headless hosts use `/opt/factorio`.
 
 **After any Factorio / client / mod-pack version change, regenerate** — the seed-time export
 does not re-run, so a version bump otherwise ships stale prototypes and icons:

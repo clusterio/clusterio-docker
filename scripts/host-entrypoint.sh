@@ -69,38 +69,16 @@ if [ -d "$SEED_MODS_DIR" ]; then
   fi
 fi
 
-# Runtime Factorio client download.
-# If FACTORIO_USERNAME + FACTORIO_TOKEN are set and the client is not already installed,
-# download it now. The client is stored in a persistent volume so it survives `down -v`.
-FACTORIO_CLIENT_HOME="${FACTORIO_CLIENT_HOME:-/opt/factorio-client}"
-FACTORIO_CLIENT_VOLUME_DIR="${FACTORIO_CLIENT_VOLUME_DIR:-/opt/factorio-client}"
-
-# Check for actual binary presence (directory may exist as an empty mount point)
-client_in_image() { [ -x "$FACTORIO_CLIENT_HOME/bin/x64/factorio" ]; }
-client_in_volume() { [ -x "$FACTORIO_CLIENT_VOLUME_DIR/bin/x64/factorio" ]; }
-
-if ! client_in_image && ! client_in_volume \
-   && [ -n "$FACTORIO_USERNAME" ] && [ -n "$FACTORIO_TOKEN" ] \
-   && [ "${SKIP_CLIENT:-false}" != "true" ]; then
-  FACTORIO_CLIENT_BUILD="${FACTORIO_CLIENT_BUILD:-expansion}"
-  FACTORIO_CLIENT_TAG="${FACTORIO_CLIENT_TAG:-stable}"
-  echo "Downloading Factorio game client (build=${FACTORIO_CLIENT_BUILD}, tag=${FACTORIO_CLIENT_TAG})..."
-  archive="/tmp/factorio-client.tar.xz"
-  source /scripts/download-client.sh
-  download_client_archive "$archive" <<EOF
-url = "https://factorio.com/get-download/${FACTORIO_CLIENT_TAG}/${FACTORIO_CLIENT_BUILD}/linux64?username=${FACTORIO_USERNAME}&token=${FACTORIO_TOKEN}"
-EOF
-  install_client_archive "$archive" "$FACTORIO_CLIENT_VOLUME_DIR" clusterio:clusterio
-  echo "Factorio game client installed to $FACTORIO_CLIENT_VOLUME_DIR"
+# A skipped client must not look up a release or touch the client volume.
+CLIENT_DIR=""
+if [ "${SKIP_CLIENT:-false}" != "true" ]; then
+    source /scripts/download-client.sh
+    select_client "${FACTORIO_CLIENT_VOLUME_DIR:-/opt/factorio-client}" "${FACTORIO_CLIENT_HOME:-/opt/factorio-client}" /run/clusterio-clients
 fi
 
-# Use volume-installed client if present (preferred), then image-baked client, then headless.
-if client_in_volume && [ "${SKIP_CLIENT:-false}" != "true" ]; then
-    FACTORIO_DIR="$FACTORIO_CLIENT_VOLUME_DIR"
-    echo "Factorio game client (volume) detected — using $FACTORIO_DIR"
-elif client_in_image && [ "${SKIP_CLIENT:-false}" != "true" ]; then
-    FACTORIO_DIR="$FACTORIO_CLIENT_HOME"
-    echo "Factorio game client (image) detected — using $FACTORIO_DIR"
+if [ -n "$CLIENT_DIR" ]; then
+    FACTORIO_DIR="$CLIENT_DIR"
+    echo "Factorio game client detected — using $FACTORIO_DIR"
 else
     # Headless host: FACTORIO_HOME is a multi-version parent dir (baked install lives in
     # a subdir). Pointing factorio_directory here — rather than at a direct install — lets

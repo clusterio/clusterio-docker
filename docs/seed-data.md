@@ -217,8 +217,7 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
 ```json
 {
   "instance.auto_start": true,
-  "factorio.version": "2.1.8",
-  "factorio.game_port": 34198,
+  "factorio.version": "stable",
   "factorio.settings": {
     "name": "My Server",
     "description": "A Factorio server",
@@ -231,6 +230,17 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
   "subspace_storage.load_plugin": false
 }
 ```
+
+> **`factorio.version`**: The examples use `stable`. Clusterio resolves the channel each
+> time the game starts. A partial version like `2.1` can select an experimental build.
+> A headless host downloads the requested version. A full client host checks for updates
+> at host startup. [Refresh the client](asset-export.md#updating-a-cached-client) if a new
+> stable release appeared while it was running. Editing a seed does not update an existing game.
+
+> **Game port**: leave `factorio.game_port` out. Each instance then gets a free port of its host,
+> starting at 34100 for `clusterio-host-1` and 34200 for `clusterio-host-2`. The compose file
+> opens the first ten of them (`34100-34109`). An eleventh instance on a host runs, but nobody can
+> reach it until you open more ports there.
 
 > **`subspace_storage`**: an instance that loads this plugin refuses to start unless its mod
 > pack contains the `subspace_storage` mod. Either set
@@ -251,7 +261,7 @@ shows the values in effect. For example:
 
 | Field | Notes |
 |-------|-------|
-| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. |
+| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. Needs Factorio 2.1.10 or newer. |
 | `factorio.lua_udp_port` | Port on localhost inside the host container — no Compose port mapping is needed. Give each instance on a host a different port if you set it. |
 | `player_sync.sync_controller`, `sync_force`, `sync_appearance`, `sync_inventories`, `sync_logistics`, `sync_quick_bar`, `sync_settings`, `sync_recipe_notifications` | Choose which parts of a player Player Sync covers on this instance. |
 | `instance.restart_after_crash` | Start the instance again when it crashes. |

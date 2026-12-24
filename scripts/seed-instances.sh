@@ -468,7 +468,9 @@ seed_instance() {
        && [ "$host_number" = "$EXPORT_HOST" ] \
        && [ "${_EXPORT_DONE:-}" != "true" ]; then
       echo "      Exporting game data ($host_label is the designated export host; waits up to ${CTL_TRANSFER_TIMEOUT}s)..."
-      if ctl_run "$CTL_TRANSFER_TIMEOUT" instance export-data "$instance_name"; then
+      local _export_rc=0
+      ctl_run "$CTL_TRANSFER_TIMEOUT" instance export-data "$instance_name" || _export_rc=$?
+      if [ "$_export_rc" -eq 0 ]; then
         echo "      Export-data complete."
         # A host without the game client exports successfully, but exports no icons,
         # and only the host's log says so. Say so here too. What counts as headless
@@ -480,7 +482,12 @@ seed_instance() {
           echo "      NOTE: $host_label looks headless (its Factorio directory is $HEADLESS_FACTORIO_DIR, used when no game client is installed) — prototypes, locale and settings were exported, but no icons were (the host's log says why). Install the client on this host, then run /scripts/regenerate-export-data.sh (docs/asset-export.md)."
         fi
       else
-        echo "      WARNING: export-data failed: ${CTL_ERR:-no answer within ${CTL_TRANSFER_TIMEOUT}s}" >&2
+        local _export_err="${CTL_ERR:-clusterioctl exited $_export_rc without a message}"
+        # timeout's own statuses, as in seed_failed.
+        if [ "$_export_rc" -eq 124 ] || [ "$_export_rc" -eq 137 ]; then
+          _export_err="no answer within ${CTL_TRANSFER_TIMEOUT}s; the host may still be exporting"
+        fi
+        echo "      WARNING: export-data failed: $_export_err" >&2
         echo "        Check the log of $host_label, then run /scripts/regenerate-export-data.sh in the controller (docs/asset-export.md)" >&2
       fi
       _EXPORT_DONE=true

@@ -117,6 +117,8 @@ SH
 #   STUB_SAVES       NAME or NAME=SIZE of saves `instance save list` reports beside the uploaded
 #                    ones. The seed saves here are empty, so 0 is the size of one that arrived
 #   STUB_SAVES_FAIL  when set, `instance save list` fails
+#   STUB_EXPORT_FAIL when set, `instance export-data` exits 1, with STUB_EXPORT_ERR on stderr if set
+#   STUB_HOST_CONFIG_FAIL  when set, `host config list` fails
 #   STUB_HANG        when set, a call whose arguments contain it never answers
 #   STUB_INSTANCES_FAIL  when set, `instance list` fails
 #   STUB_EXTRA_INSTANCE  when set, a JSON object `instance list` reports as one more
@@ -171,6 +173,7 @@ case "$args" in
     ' "${STUB_OFFLINE:-}" "${STUB_HOSTS:-[]}"
     ;;
   *"host config list"*)
+    if [ -n "${STUB_HOST_CONFIG_FAIL:-}" ]; then echo '{"error":"CommandError","message":"Session timed out"}'; exit 1; fi
     printf '{"host.name":"clusterio-host-1","host.factorio_directory":"/opt/factorio"}\n'
     ;;
   *"instance list"*)
@@ -202,6 +205,13 @@ case "$args" in
       esac
     done < "$CALL_LOG"
     printf '%s]\n' "$out"
+    ;;
+  *"instance export-data "*)
+    if [ -n "${STUB_EXPORT_FAIL:-}" ]; then
+      [ -z "${STUB_EXPORT_ERR:-}" ] || printf '%s\n' "$STUB_EXPORT_ERR" >&2
+      exit 1
+    fi
+    echo "Command ran successfully"
     ;;
   *"instance config set "*)
     if [ -n "${STUB_REFUSE:-}" ] && [[ "$args" == *" $STUB_REFUSE "* ]]; then
@@ -473,6 +483,33 @@ if grep -qF "Command ran successfully" "$D/run.out"; then
 else
   pass "export-data's no-result output is kept out of the seeding log"
 fi
+
+# export_case <what> <expected line> <env assignments...>: the export says so, and the game
+# starts all the same.
+export_case() {
+  local what="$1" expected="$2"; shift 2
+  D="$WORK/case-export"
+  fixture "$D" ExportInstance
+  run_seed "$D" 0 EXPORT_HOST=1 STUB_HOSTS="$UPGRADED_HOSTS" "$@"
+  if [ "$run_rc" -eq 0 ] && grep -qF "$expected" "$D/run.out" && grep -qF "'ExportInstance' is running" "$D/run.out"; then
+    pass "$what"
+  else
+    fail "$what: expected '$expected' and a running instance (exit $run_rc)"; dump_run "$D"
+  fi
+}
+export_case "a failed export is reported with its reason" \
+  "WARNING: export-data failed: [error] Factorio exited with 1" STUB_EXPORT_FAIL=1 STUB_EXPORT_ERR="[error] Factorio exited with 1"
+if grep -qF "then run /scripts/regenerate-export-data.sh in the controller" "$D/run.out"; then
+  pass "a failed export names the command that repeats it"
+else
+  fail "a failed export does not say how to repeat it"; dump_run "$D"
+fi
+export_case "an export that fails without a reason is not called a timeout" \
+  "WARNING: export-data failed: clusterioctl exited 1 without a message" STUB_EXPORT_FAIL=1
+export_case "an export that never answers is reported as that" \
+  "WARNING: export-data failed: no answer within 2s" STUB_HANG="instance export-data" CTL_TRANSFER_TIMEOUT=2
+export_case "a host that can't be asked for its Factorio directory is not taken for one with a client" \
+  "so it is not known whether icons were exported" STUB_HOST_CONFIG_FAIL=1
 
 echo "=== Case 5: no token file, a host has id N ==="
 # The host with id 1 was renamed, so neither the token nor the name can pick it.

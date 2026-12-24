@@ -89,7 +89,7 @@ else
     # Only the download parent needs write access. Baked versions can be
     # read-only, and a custom FACTORIO_HOME is not an image-managed path.
     if [ "$FACTORIO_DIR" = /opt/factorio ]; then
-        check_storage /opt/factorio 0 '*'
+        check_storage /opt/factorio
     fi
     echo "No game client present — using headless directory $FACTORIO_DIR (auto-update enabled)"
 fi

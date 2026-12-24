@@ -32,7 +32,7 @@ fi
 rm -f "$DATA_DIR/.seed-healthy"
 
 source /scripts/check-storage.sh
-check_storage /clusterio/static 0 '*'
+check_storage /clusterio/static
 
 # Mirror Clusterio's on-disk cluster log to stdout (CLUSTERIO_LOG_TO_STDOUT).
 source /scripts/stream-logs.sh

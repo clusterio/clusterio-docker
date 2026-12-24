@@ -188,6 +188,7 @@ try {
         chmod 644 logs/${role}/restore.log
         ! gosu clusterio test -w logs/${role}/restore.log`);
     }
+    docker("exec",ctl,"mkdir","-m","700","mods/unrelated");
     docker("exec",ctl,"chown","0:0","mods","static");
     docker("exec",host,"chown","0:0","logs");
     remove(host);remove(ctl);await startController();await restartHost();
@@ -202,6 +203,7 @@ try {
         `printf + >> logs/${role}/restore.log; cat logs/${role}/restore.log`),"retained+");
     }
     docker("exec","--user","clusterio",ctl,"sh","-ec","touch mods/write-test static/write-test");
+    assert.equal(docker("exec",ctl,"stat","-c","%u:%g %a","mods/unrelated"),"0:0 700");
     for(const dir of ["data","mods","static","logs"])
       assert.equal(docker("exec",ctl,"cat","/clusterio/"+dir+"/keep"),"retained");
     const port=docker("port",ctl,"8080/tcp");assert.match(port,/^127\.0\.0\.1:\d+$/);

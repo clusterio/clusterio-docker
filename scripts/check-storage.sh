@@ -11,13 +11,13 @@ storage_writable() {
 }
 
 check_storage() {
-  local dir="$1" depth="$2" pattern="$3"
-  local paths=("$dir" -xdev -maxdepth "$depth" '(' -type d -o -name "$pattern")
-  # A substituted log directory would hide all its children from find.
-  if [ "$dir" = /clusterio/logs ]; then
-    paths+=(-o -type l)
+  local dir="$1" pattern="${2:-}"
+  # Only inspect the directory itself and matching files directly inside it.
+  # Unrelated subdirectories (e.g. lost+found) can have different owners.
+  local paths=("$dir" -maxdepth 0)
+  if [ -n "$pattern" ]; then
+    paths=("$dir" -maxdepth 1 '(' -path "$dir" -o '(' ! -type d -name "$pattern" ')' ')')
   fi
-  paths+=(')')
   if [ -d "$dir" ] && [ ! -L "$dir" ]; then
     storage_writable "${paths[@]}" && return 0
     # Only repair root-owned directories and single-link files. Never take
@@ -34,5 +34,10 @@ check_storage() {
   return 1
 }
 
-check_storage /clusterio/logs 2 '*.log'
-check_storage /clusterio/mods 1 'mod-info-cache.json'
+check_storage /clusterio/logs
+for log_dir in /clusterio/logs/{cluster,controller,host}; do
+  if [ -e "$log_dir" ] || [ -L "$log_dir" ]; then
+    check_storage "$log_dir" '*.log'
+  fi
+done
+check_storage /clusterio/mods 'mod-info-cache.json'

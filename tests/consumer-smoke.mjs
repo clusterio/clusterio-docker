@@ -16,7 +16,7 @@ for(let i=0;i<flags.length;i++) {
     options[key.slice(2)]=flags[++i];
   } else throw Error("Unknown option "+key);
 }
-const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
+const cases=["lifecycle","first-setup","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","default-mod-pack","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
 assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
 assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -187,6 +187,64 @@ try {
     const response=await fetch("http://"+port+"/static/keep",{signal:AbortSignal.timeout(10000)});
     assert.equal(response.status,200);assert.equal(await response.text(),"retained");
   });
+  await scenario("first-setup",async()=>{
+    // A first setup that did not finish is done again by the next start, whatever stopped it.
+    const setup=run+"-first-setup", boot=(volumeSet,env=["-e","INIT_CLUSTERIO_ADMIN=smoke"])=>{
+      if(containers.includes(setup)) remove(setup);
+      create(setup,report.images.controller,[...env,"-v",volumeSet+"-data:/clusterio/data","-v",volumeSet+"-tokens:/clusterio/tokens"]);
+      docker("start",setup);
+    };
+    const volumesFor=kind=>{
+      for(const suffix of ["data","tokens"]) {
+        const name=setup+"-"+kind+"-"+suffix;docker("volume","create","--label",label+"="+run,name);volumes.push(name);
+      }
+      return setup+"-"+kind;
+    };
+    // Healthy, set up once, and the admin login it wrote works.
+    const complete=async first=>{
+      await health(setup);
+      assert.match(logsOf(setup),first);
+      assert.ok(controlOn(setup,"user","list").includes("smoke"),"the admin login does not work");
+      docker("restart","-t","60",setup);await health(setup);
+      assert.equal(logsOf(setup).match(/First run detected|was not finished/g).length,1,"a finished setup was done again");
+    };
+    // The admin's name was forgotten: nothing is written, and adding it is enough.
+    const forgotten=volumesFor("forgotten");
+    boot(forgotten,[]);
+    assert.equal(await exitCodeOf(setup,"controller without an admin name"),1);
+    assert.match(logsOf(setup),/ERROR: INIT_CLUSTERIO_ADMIN is not set/);
+    boot(forgotten);await complete(/First run detected/);
+    // Killed in the last step, which this npx holds up.
+    const killed=volumesFor("killed"), held=join(directory,"held-npx");
+    writeFileSync(held,'#!/bin/sh\ncase "$*" in *"config set ctl.controller_url"*) echo "held in the last step"; exec sleep 600;; esac\nexec /usr/local/bin/npx "$@"\n',{mode:0o755});
+    const killInLastStep=async volumeSet=>{
+      boot(volumeSet,["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",held+":/usr/local/sbin/npx:ro"]);
+      await until(()=>/held in the last step/.test(logsOf(setup)),"last step of the setup");
+      docker("kill",setup);
+    };
+    await killInLastStep(killed);
+    boot(killed);await complete(/First run detected/);
+    // A mistake in a seeded database file: correcting the file is enough.
+    const typo=volumesFor("typo"), seeds=join(directory,"first-setup-seeds"), users=join(seeds,"controller","database","users.json");
+    mkdirSync(join(seeds,"controller","database"),{recursive:true});
+    const withSeeds=["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",seeds+":/clusterio/seed-data:ro"];
+    writeFileSync(users,"[,]");boot(typo,withSeeds);
+    assert.notEqual(await exitCodeOf(setup,"controller with a broken users.json"),0);
+    writeFileSync(users,"[]");boot(typo,withSeeds);await complete(/First run detected/);
+    // What images up to 2.1.2.r6 left behind when the name was missing: a config file and no
+    // users. A setting made there survives the repair.
+    const stuck=volumesFor("stuck"), cli='/clusterio/node_modules/.bin/clusteriocontroller --log-level error --config /clusterio/data/config-controller.json config ';
+    const prepare=run+"-stuck-volume";
+    docker("create","--name",prepare,"--label",label+"="+run,"--network","none","-v",stuck+"-data:/clusterio/data","--entrypoint","sh",report.images.controller,
+      "-c","chown clusterio:clusterio /clusterio/data && gosu clusterio "+cli+"create && gosu clusterio "+cli+"set controller.name kept-name");containers.push(prepare);
+    docker("start","-a",prepare);
+    assert.equal(JSON.parse(docker("inspect",prepare))[0].State.ExitCode,0,"could not prepare the stuck volume");
+    // The repair can be stopped too.
+    await killInLastStep(stuck);
+    boot(stuck);await complete(/The first setup of this controller was not finished/);
+    assert.equal(local(setup,"controller","config","show","controller.name"),"kept-name");
+    remove(setup);
+  });
   await scenario("shutdown",async()=>{
     // Changed well inside the 60s autosave interval, so only a graceful stop can persist it.
     const name="graceful-"+run;
@@ -346,6 +404,31 @@ try {
     assert.notEqual(await exitCodeOf(dead,"controller that cannot start"),0);
     assert.match(logsOf(dead),/ERROR: the controller stopped before it answered HTTP/);
     remove(dead);
+  });
+  await scenario("default-mod-pack",async()=>{
+    // A default mod pack that can't be created leaves the setup open: correcting the value and
+    // recreating the controller is enough. "Own Pack" exists in no Clusterio release.
+    const name=run+"-mod-pack";
+    for(const suffix of ["data","tokens"]) {docker("volume","create","--label",label+"="+run,name+"-"+suffix);volumes.push(name+"-"+suffix);}
+    const boot=async version=>{
+      if(containers.includes(name)) {docker("stop","-t","60",name);remove(name);}
+      create(name,report.images.controller,["-e","INIT_CLUSTERIO_ADMIN=smoke","-e","DEFAULT_MOD_PACK=Own Pack","-e","DEFAULT_FACTORIO_VERSION="+version,
+        "-v",name+"-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens"]);
+      docker("start",name);await health(name);
+    };
+    const packs=()=>JSON.parse(controlOn(name,"mod-pack","list","--output","json")).filter(pack=>pack.name==="Own Pack");
+    const seeded=()=>docker("exec",name,"sh","-c","[ -e /clusterio/data/.seed-complete ] && echo yes || echo no");
+    await boot("v2.1");
+    assert.match(logsOf(name),/ERROR: could not create mod pack 'Own Pack' for Factorio 'v2\.1'.*must match the format/);
+    assert.match(logsOf(name),/ERROR: the default mod pack is not ready/);
+    assert.equal(packs().length,0);assert.equal(seeded(),"no","a setup without its mod pack was marked as complete");
+    await boot("2.1");
+    assert.equal(packs().length,1,"the corrected value did not create the mod pack");
+    assert.equal(JSON.parse(controlOn(name,"controller","config","list","--output","json"))["controller.default_mod_pack_id"],packs()[0].id);
+    await until(()=>seeded()==="yes","end of the setup with the corrected value");
+    await boot("2.1");
+    assert.equal(packs().length,1,"a later start created a second mod pack");
+    remove(name);
   });
   await scenario("refused-mod",async()=>{
     // A damaged seed mod holds the setup open and stays out of the mod pack; removing it is enough.

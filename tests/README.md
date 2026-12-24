@@ -5,6 +5,7 @@ Fast regressions:
 ```sh
 bash tests/seed-instances-order.test.sh
 bash tests/seed-mod-versions.test.sh
+bash tests/default-mod-pack.test.sh
 bash tests/regenerate-export-guard.test.sh
 bash tests/pin-main-images.test.sh
 bash tests/release-notes.test.sh
@@ -17,6 +18,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 |---|---|---|
 | `seed-instances-order.test.sh` | `scripts/seed-instances.sh` | No instance config is pushed after `instance assign`; each seed folder's host is addressed by the id its token names; calls that never answer; no instance is created for a host that is not connected (exit 75 when that is the only failure, 1 beside any other failure) and a later run with the host connected seeds it; an existing instance with a host is skipped even when the host is offline, and one without a host is an error; an `instance list` or `host list` answer that cannot be read creates nothing |
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod, and none of a mod with a zip that could not be uploaded; what is reported when an upload, the mod pack or the change to it fails |
+| `default-mod-pack.test.sh` | `scripts/default-mod-pack.sh` | A mod pack is created only when the controller lists none of that name; what is reported when it can't be found, created or set |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Which images a revision pin tags, and that nothing is tagged when one is refused |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
@@ -82,6 +84,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | Case | Contract |
 |---|---|
 | lifecycle | Fresh boot, non-root hooks, recreation, persisted configuration/mods/assets/logs, served asset bytes; after both containers were killed and recreated, the host runs under the id its token file names (whether or not the controller had saved the hosts it created) |
+| first-setup | A first setup is done again by the next start when the admin's name was missing (exit 1, nothing written), when the container was killed in its last step, when a seeded `users.json` was broken and has been corrected, and on a volume that an image up to `2.1.2.r6` left with a config file and no users (its settings stay, and a repair that is killed itself is repeated); each ends healthy with a working admin login, and a restart does not set it up again |
 | shutdown | `docker stop` reaches the controller and host processes (graceful shutdown, no kill) and a controller setting changed just before the stop survives |
 | stale-lock | A killed host leaves a lock naming PID 1 (followed by the process start time); recreated with no configuration writes before start, the host logs `Removing stale host lock file(s) from a previous run`, starts and reconnects. Clusterio 2.1 also treats such a lock as stale by itself, so the case proves the entrypoint removes it, not that the removal is still needed |
 | rotation | An explicit token of another host (paired with the admin token) wins over the mounted token and decides the host id; omitting the override restores the file's token and id; unrelated configuration survives; a revoked host's token is rejected |
@@ -94,6 +97,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | controller-wipe | After the controller data volume is wiped, a host started first logs that it is waiting for the controller; once the controller starts, the host logs `configuring the host again`, takes the re-issued token and its id, and keeps its saved name |
 | failures | A failed hook prevents server startup |
 | refused-mod | A damaged seed mod is reported with Clusterio's reason, stays out of the mod pack and keeps the setup from being marked as complete; with the file removed, the next start completes it |
+| default-mod-pack | With a `DEFAULT_FACTORIO_VERSION` that Clusterio refuses, the controller becomes healthy, logs the reason and does not mark the setup as complete; with a corrected value the next start creates the mod pack, makes it the default and completes the setup; a third start creates no second one |
 | upgrade | Previous image's native CLI creates configuration on a fresh volume; candidate preserves settings and stored files and takes the id from the token |
 | cluster-upgrade | A cluster created by the previous controller and host images restarts on the candidates: the host that had connected keeps its token, its id (1 from a pre-2.1 controller, the one in its token since) and assigned instance and is the only connected host; no host is registered twice; the host that never connected keeps its token when the previous controller is Clusterio 2.1 or newer (that controller created it) and gets a new, accepted one from an older controller |
 

@@ -22,6 +22,32 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 - **The log says why a mod was not uploaded or not added.** It said "may already exist" and "may
   already be added", which are never the reason. Seed mods that were added to no mod pack,
   because `DEFAULT_MOD_PACK` was not found, are reported too.
+- **A default mod pack that can't be created or set no longer leaves a half set up cluster.**
+  Controller image, only while a cluster is being set up.
+  - A second mod pack of the same name was created when the controller did not answer the
+    question whether there is one. A pack is now created only when it says that there is none.
+  - A wrong `DEFAULT_FACTORIO_VERSION` was reported without the reason, and the setup was marked
+    as complete, so correcting the value did nothing. The log now has Clusterio's reason, no
+    instances are created, and the next start tries again.
+  - A pack of your own with "Space Age" in its name gets its DLC mods for Factorio 2.0 too. When
+    they can't be enabled, that is an `ERROR` and the next start tries again.
+  - When the pack could not be made the default, the container stopped without a message and
+    started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
+- **A first start of the controller that failed can be repeated.** Controller image. When
+  `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
+  later start failed with "no users loaded", also after the name was set. Now the setup is done
+  again until it is complete.
+  - A data volume that is stuck like this is repaired by the next start with
+    `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
+  - The repair does not touch files that are already in the controller's database.
+- **Hosts no longer restart instances that are running normally.** Host image. After a restart
+  of a host, its "boot-race guard" stopped and started auto-start instances again, which
+  disconnected players who had already joined. Clusterio starts those instances only after the
+  controller's plugin list has arrived, so the restart was not needed.
+  - The `boot-race guard:` lines in `docker logs` are gone. Tools that wait for them, or for
+    `/clusterio/data/boot-race-guard.log`, must stop doing so. `connection check: connected`
+    marks the moment from which the host can become healthy; what "healthy" means is unchanged.
+  - The first start removes the guard's old files from the host's data volume.
 
 ## 2026-12-23
 

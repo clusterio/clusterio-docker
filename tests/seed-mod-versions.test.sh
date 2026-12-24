@@ -109,6 +109,12 @@ grep -qF "ERROR: could not upload no-version.zip" "$WORK/out"
 echo "PASS a refused file without a version in its name counts too"
 rm "$WORK/mods/no-version.zip"
 
+touch "$WORK/mods/big_1.0.0 (1).zip"
+bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1 && { echo "FAIL: a mod that is in no pack, but exit 0"; exit 1; }
+grep -qF "ERROR: big_1.0.0 (1).zip is not named like name_1.2.3.zip" "$WORK/out"
+rm "$WORK/mods/big_1.0.0 (1).zip"
+echo "PASS a mod that a browser renamed is reported, because instances would run without it"
+
 # A controller that never answers: three tries for the first mod, one for each other.
 cat > "$WORK/bin/timeout" <<'SH'
 #!/bin/bash

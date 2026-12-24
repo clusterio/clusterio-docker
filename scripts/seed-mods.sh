@@ -14,7 +14,8 @@
 #   $2 = MOD_PACK_ID      (optional — default mod pack ID to add mods to)
 #
 # Reads from: /clusterio/seed-data/mods/*.zip
-# Exit status: 1 when a mod was not uploaded or the mod pack could not be changed, else 0.
+# Exit status: 1 when a mod was not uploaded or is in no mod pack because of its file name, or
+# when the mod pack could not be changed, else 0.
 
 set -eo pipefail
 
@@ -81,6 +82,7 @@ upload_mod() {
   done
 }
 FAILED_UPLOADS=0
+BAD_NAMES=0
 
 for mod_file in "${MOD_FILES[@]}"; do
   mod_filename=$(basename "$mod_file" .zip)
@@ -106,7 +108,8 @@ for mod_file in "${MOD_FILES[@]}"; do
       MOD_VERSIONS["$mod_name"]=$(printf '%s\n' "$previous_version" "$mod_version" | LC_ALL=C sort -V | tail -n 1)
     fi
   else
-    echo "    WARNING: Could not parse name:version from '$mod_filename' — skipping mod pack add"
+    BAD_NAMES=$((BAD_NAMES + 1))
+    echo "    ERROR: $mod_filename.zip is not named like name_1.2.3.zip, so it was added to no mod pack. Rename or remove it." >&2
   fi
 done
 
@@ -137,7 +140,7 @@ fi
 if [ "$FAILED_UPLOADS" -gt 0 ]; then
   echo "Mod seeding finished; $FAILED_UPLOADS file(s) were not uploaded, see the errors above. The next start tries again." >&2
 fi
-if [ "$FAILED_UPLOADS" -gt 0 ] || [ "${PACK_FAILED:-false}" = true ]; then
+if [ "$FAILED_UPLOADS" -gt 0 ] || [ "$BAD_NAMES" -gt 0 ] || [ "${PACK_FAILED:-false}" = true ]; then
   exit 1
 else
   echo "Mod seeding complete."

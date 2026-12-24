@@ -60,11 +60,6 @@ test("instance fields, empty when unset", () => {
   assert.equal(answer("instance", instances, ["Unassigned", "id"]), 5);
   assert.equal(answer("instance", instances, ["NoSuch", "id"]), undefined);
 });
-test("instances-before lists running or starting instances of a host started before a time", () => {
-  assert.equal(answer("instances-before", instances, ["933475968", "4000"]), "TestInstance\nLate");
-  assert.equal(answer("instances-before", instances, ["933475968", "2000"]), "TestInstance");
-  assert.equal(answer("instances-before", instances, ["933475968", "1000"]), "");
-});
 test("mod-pack-id matches the exact name", () => {
   const packs = [{name:"Base Game 2.1", id:11}, {name:"Space Age 2.1", id:12}];
   assert.equal(answer("mod-pack-id", packs, ["Space Age 2.1"]), 12);

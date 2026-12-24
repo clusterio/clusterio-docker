@@ -43,13 +43,41 @@ install_external_plugins "$EXTERNAL_PLUGINS_DIR"
 # so the plugins' config fields exist.
 install_npm_plugins
 
-# Check if first run (no config file yet)
+# First run: no config file yet. The file is written under another name and gets its real one
+# as the last step, so a setup that fails or is stopped halfway is done again from the start.
+#
+# Images up to 2.1.2.r6 wrote it first. There, a setup that failed left the config file but no
+# admin login, and the controller could never start. Such a volume has neither the admin login
+# (written by the setup) nor the seeding marker (written after the first good start). With users
+# and without a name for the admin there is nothing to repair with, but the controller can run.
 FIRST_RUN=false
-if [ ! -f "$CONFIG_PATH" ]; then
+SETUP_CONFIG="$CONFIG_PATH.setup"
+# A repair that was stopped itself leaves the file under its other name.
+if [ -f "$CONFIG_PATH" ] \
+   && { [ -f "$SETUP_CONFIG" ] || { [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ]; }; } \
+   && { [ -n "$INIT_CLUSTERIO_ADMIN" ] || [ ! -s "$DATA_DIR/database/users.json" ]; }; then
+  echo "The first setup of this controller was not finished. Doing it again..."
   FIRST_RUN=true
+elif [ ! -f "$CONFIG_PATH" ]; then
   echo "First run detected, configuring controller..."
-  
-  # Seed database files from seed-data/controller/database/ BEFORE any config
+  FIRST_RUN=true
+fi
+if [ "$FIRST_RUN" = true ]; then
+  # Before anything is written: this is the step that is easy to forget.
+  if [ -z "$INIT_CLUSTERIO_ADMIN" ]; then
+    echo "ERROR: INIT_CLUSTERIO_ADMIN is not set, so there is no name for the admin user. Set it in .env (or in the container's environment) and recreate the container: docker compose up -d" >&2
+    exit 1
+  fi
+  rm -f "$SETUP_CONFIG"
+  if [ -f "$CONFIG_PATH" ]; then
+    # Keeps what is set there. The original stays until the setup is complete.
+    cp -p "$CONFIG_PATH" "$SETUP_CONFIG"
+  fi
+
+  # Seed database files from seed-data/controller/database/ BEFORE any config. With a config
+  # file, the controller may have run already, and then its database is newer than the seed.
+  # Without one the files there are from an attempt at this setup, so a corrected seed file
+  # has to replace them.
   if [ -d "$SEED_DATA_DIR/controller/database" ]; then
     echo "Seeding database files..."
     mkdir -p "$DATA_DIR/database"
@@ -57,51 +85,46 @@ if [ ! -f "$CONFIG_PATH" ]; then
       if [ -f "$db_file" ]; then
         filename=$(basename "$db_file")
         # Skip example files
-        if [[ "$filename" != *.example.json ]]; then
+        if [[ "$filename" != *.example.json ]] && { [ ! -f "$CONFIG_PATH" ] || [ ! -e "$DATA_DIR/database/$filename" ]; }; then
           echo "  Copying: $filename"
-          cp "$db_file" "$DATA_DIR/database/$filename"
+          cp "$db_file" "$DATA_DIR/database/$filename.tmp"
+          mv "$DATA_DIR/database/$filename.tmp" "$DATA_DIR/database/$filename"
         fi
       fi
     done
     chown -R clusterio:clusterio "$DATA_DIR/database"
   fi
-  
+
   # Clusterio 2.0: config files are created explicitly. `config set` against a
   # missing file now fails ("Failed to load") instead of initialising it, and
   # `config create` is a no-op once the file exists.
-  gosu clusterio npx clusteriocontroller --log-level error config create --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error config create --config "$SETUP_CONFIG"
 
   # Configure paths relative to data volume
-  gosu clusterio npx clusteriocontroller --log-level error config set controller.database_directory "$DATA_DIR/database" --config "$CONFIG_PATH"
-  gosu clusterio npx clusteriocontroller --log-level error config set controller.http_port "${CONTROLLER_HTTP_PORT:-8080}" --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error config set controller.database_directory "$DATA_DIR/database" --config "$SETUP_CONFIG"
+  gosu clusterio npx clusteriocontroller --log-level error config set controller.http_port "${CONTROLLER_HTTP_PORT:-8080}" --config "$SETUP_CONFIG"
   if [ -n "$CONTROLLER_PUBLIC_ADDRESS" ]; then
     # The field is controller.public_url; controller.public_address never existed,
     # so this line used to abort the first run (set -e) whenever the variable was set.
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.public_url "$CONTROLLER_PUBLIC_ADDRESS" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.public_url "$CONTROLLER_PUBLIC_ADDRESS" --config "$SETUP_CONFIG"
   fi
   if [ -n "$FACTORIO_USERNAME" ]; then
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_username "$FACTORIO_USERNAME" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_username "$FACTORIO_USERNAME" --config "$SETUP_CONFIG"
   fi
   if [ -n "$FACTORIO_TOKEN" ]; then
-    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$SETUP_CONFIG"
   fi
 
   # --- Bootstrap (must run BEFORE controller starts) ---
   # These commands modify database files on disk. The controller loads them
   # into memory at startup, so they must be written before `controller run`.
 
-  if [ -z "$INIT_CLUSTERIO_ADMIN" ]; then
-    echo "ERROR: INIT_CLUSTERIO_ADMIN is not set. Cannot create admin user."
-    echo "       Set it in .env or as an environment variable."
-    exit 1
-  fi
-
   # Only create admin if not already present in seeded database
   if [ -f "$DATA_DIR/database/users.json" ] && grep -q "\"name\":.*\"$INIT_CLUSTERIO_ADMIN\"" "$DATA_DIR/database/users.json"; then
     echo "Admin user '$INIT_CLUSTERIO_ADMIN' found in seeded database — skipping bootstrap create-admin"
   else
     echo "Creating admin user: $INIT_CLUSTERIO_ADMIN"
-    gosu clusterio npx clusteriocontroller --log-level error bootstrap create-admin "$INIT_CLUSTERIO_ADMIN" --config "$CONFIG_PATH"
+    gosu clusterio npx clusteriocontroller --log-level error bootstrap create-admin "$INIT_CLUSTERIO_ADMIN" --config "$SETUP_CONFIG"
   fi
 
   # Generate control config (token) for API access. The filename stays config-control.json
@@ -110,7 +133,7 @@ if [ ! -f "$CONFIG_PATH" ]; then
   # clusterio (gosu) — the ownership matters: hosts read it over the shared volume as the
   # same uid.
   echo "Generating control config for API access..."
-  gosu clusterio npx clusteriocontroller --log-level error bootstrap create-ctl-config "$INIT_CLUSTERIO_ADMIN" --output "$CONTROL_CONFIG" --config "$CONFIG_PATH"
+  gosu clusterio npx clusteriocontroller --log-level error bootstrap create-ctl-config "$INIT_CLUSTERIO_ADMIN" --output "$CONTROL_CONFIG" --config "$SETUP_CONFIG"
   if [ ! -s "$CONTROL_CONFIG" ]; then
     echo "ERROR: create-ctl-config did not produce $CONTROL_CONFIG — cannot provision API token" >&2
     exit 1
@@ -118,11 +141,14 @@ if [ ! -f "$CONFIG_PATH" ]; then
   # create-ctl-config bakes ctl.controller_url from controller.public_url, which this
   # container may not be able to reach (reverse proxy, no hairpin NAT) — and clusterioctl
   # hangs on an unreachable controller instead of failing. Everything in this container
-  # dials loopback; the host guard derives its own copy from CONTROLLER_URL.
+  # dials loopback; the host's connection check derives its own copy from CONTROLLER_URL.
   # This call edits the file and contacts no controller, so it needs no time limit.
   gosu clusterio npx clusterioctl --log-level error config set ctl.controller_url "http://localhost:${CONTROLLER_HTTP_PORT:-8080}/" --config "$CONTROL_CONFIG"
   chown clusterio:clusterio "$CONTROL_CONFIG"
   chmod 600 "$CONTROL_CONFIG"
+
+  # The setup is complete: from here on this is not a first run any more.
+  mv "$SETUP_CONFIG" "$CONFIG_PATH"
 fi
 
 # Log retention (Clusterio 2.1). Log files older than controller.log_retention_days
@@ -208,77 +234,37 @@ fi
 SEED_MARKER="$DATA_DIR/.seed-complete"
 mark_seeded() { touch "$SEED_MARKER"; chown clusterio:clusterio "$SEED_MARKER"; echo "Seeding complete."; }
 
-# Time limit, in seconds, for the clusterioctl calls below: clusterioctl has no client-side
-# timeout and waits forever on a controller that does not answer (see seed-instances.sh).
-# The mod pack lookup gets the same limit as the changes: without its answer the pack is
-# created, and the controller accepts a second pack of the same name.
-CTL_ACTION_TIMEOUT="${CTL_ACTION_TIMEOUT:-60}"
+NEEDS_SEEDING=false
+if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then NEEDS_SEEDING=true; fi
 
-# Resolve default mod pack ID (used by both first-run seeding and ongoing mod uploads)
+# Default mod pack (used by both first-run seeding and ongoing mod uploads). It is created
+# only while the cluster is being set up.
 DEFAULT_MOD_PACK="${DEFAULT_MOD_PACK:-Base Game 2.1}"
 DEFAULT_FACTORIO_VERSION="${DEFAULT_FACTORIO_VERSION:-2.1}"
-MOD_PACK_ID=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack list --output json \
-  --config "$CONTROL_CONFIG" 2>/dev/null \
-  | node /scripts/ctl-json.cjs mod-pack-id "$DEFAULT_MOD_PACK" 2>/dev/null || true)
-
-# If the requested mod pack doesn't exist, create it — but only during the
-# seeding window (first run, or seeding not yet complete). This prevents a
-# transient `mod-pack list` failure on a later boot (which leaves MOD_PACK_ID
-# empty) from creating a duplicate pack.
-if [ -z "$MOD_PACK_ID" ] && { [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; }; then
-  echo "Mod pack '$DEFAULT_MOD_PACK' not found — creating it (Factorio $DEFAULT_FACTORIO_VERSION)..."
-  # Answers {"id":…,"name":…}. A failure must not stop the controller (set -e): the
-  # warning below and the one at "Setting default mod pack" report it.
-  MOD_PACK_ID=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack create \
-    "$DEFAULT_MOD_PACK" "$DEFAULT_FACTORIO_VERSION" --output json \
-    --config "$CONTROL_CONFIG" 2>/dev/null \
-    | node /scripts/ctl-json.cjs field id 2>/dev/null || true)
-  if [ -n "$MOD_PACK_ID" ]; then
-    echo "  Created mod pack '$DEFAULT_MOD_PACK' (ID: $MOD_PACK_ID)"
-  else
-    echo "  WARNING: Failed to create mod pack '$DEFAULT_MOD_PACK'"
-  fi
-
-  # Enable DLC mods if the pack name contains "Space Age" (Clusterio creates
-  # builtin DLC mods as disabled by default — this enables them explicitly).
-  # recycler is included because space-age + quality hard-depend on it in
-  # Factorio 2.1.x; without it the save fails to load and every consumer ends
-  # up patching this list downstream.
-  if [ -n "$MOD_PACK_ID" ] && echo "$DEFAULT_MOD_PACK" | grep -qi "space.age"; then
-    echo "  Enabling DLC mods (space-age, elevated-rails, quality, recycler)..."
-    # Non-fatal but loud: under `set -e` a failing enable (e.g. an older core
-    # without the `recycler` builtin) would otherwise crash-loop the whole
-    # controller. A pack missing a DLC mod is recoverable; a dead controller
-    # is not. (Found the hard way: an alpha.25-era custom build did exactly
-    # this and the container restart-looped until compose gave up.)
-    timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack edit "$MOD_PACK_ID" \
-      --enable-mods space-age elevated-rails quality recycler \
-      --config "$CONTROL_CONFIG" >/dev/null 2>&1 \
-      || echo "  WARNING: enabling DLC mods failed (core too old for one of them?) — pack '$DEFAULT_MOD_PACK' may need manual mod-pack edit" >&2
-  fi
+source /scripts/default-mod-pack.sh
+MOD_PACK_READY=true
+resolve_default_mod_pack "$NEEDS_SEEDING" || MOD_PACK_READY=false
+if [ "$NEEDS_SEEDING" = true ] && [ "$MOD_PACK_READY" = true ]; then
+  set_default_mod_pack || MOD_PACK_READY=false
 fi
 
-if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
-  # Set default mod pack (required for instances to start)
-  echo "Setting default mod pack: $DEFAULT_MOD_PACK"
-  if [ -n "$MOD_PACK_ID" ]; then
-    # A failure here stops the entrypoint (set -e), and so does running into the time
-    # limit: the seeding below depends on it, and the next start tries again.
-    timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error controller config set \
-      controller.default_mod_pack_id "$MOD_PACK_ID" \
-      --config "$CONTROL_CONFIG" >/dev/null 2>&1
-    echo "  Default mod pack set (ID: $MOD_PACK_ID)"
-  else
-    echo "  WARNING: Mod pack '$DEFAULT_MOD_PACK' not found — set manually in Web UI"
-  fi
-
-  # Seed mods before instances (instances may need them to start)
-  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
-
-  # Seed instances from seed-data/hosts/. A non-zero exit means at least one
-  # instance failed; the script has already logged which and why.
+if [ "$NEEDS_SEEDING" = true ] && [ "$MOD_PACK_READY" != true ]; then
+  # The controller stays up, so that the cluster can be used and repaired. Instances wait:
+  # they would run with another mod pack, and a later start would not touch them again.
+  echo "ERROR: the default mod pack is not ready (reason above), so no instances are created in this start and $SEED_MARKER is not written. Correct the reason and recreate the controller (docker compose up -d), or restart it: seeding then runs again." >&2
+  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID" || true
+elif [ "$NEEDS_SEEDING" = true ]; then
+  # Seed mods before instances: Factorio removes from a save what belongs to a mod that is not
+  # there, so a seeded world must not run before all of them are.
   SEED_RC=0
-  /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" || SEED_RC=$?
+  if /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"; then
+    # Seed instances from seed-data/hosts/. A non-zero exit means at least one
+    # instance failed; the script has already logged which and why.
+    /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" || SEED_RC=$?
+  else
+    echo "ERROR: not all seed mods are in place, so no instances are created in this start. Correct or remove the mods named above and restart the controller." >&2
+    SEED_RC=1
+  fi
   if [ "$SEED_RC" -eq 75 ] && ! [[ "${SEED_RETRY_WAIT_SECONDS:=1800}" =~ ^[0-9]{1,7}$ ]]; then
     echo "ERROR: SEED_RETRY_WAIT_SECONDS must be a whole number of seconds (0 turns the retry off), got '$SEED_RETRY_WAIT_SECONDS' — seeding is not retried in the background" >&2
     SEED_RC=1
@@ -313,8 +299,9 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else
-  # Not first run — upload any new mods added since last run (existing mods are skipped)
-  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+  # Not first run — upload the seed mods again, which picks up any added since the last run.
+  # A failure is reported there and tried again by the next start.
+  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID" || true
 fi
 
 # Honest readiness: everything above (config, bootstrap, the first seeding pass) has ended —

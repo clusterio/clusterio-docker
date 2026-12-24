@@ -251,11 +251,11 @@ COPY --chmod=755 scripts/download-client.sh /scripts/download-client.sh
 COPY --chmod=755 scripts/host-entrypoint.sh /host-entrypoint.sh
 
 # Honest readiness (#20): process up AND connected to the controller — the
-# boot-race guard maintains /run/clusterio-connected once the handshake is
-# confirmed. Degrades to process-only for standalone hosts (no shared tokens
-# volume → no config-control.json → the guard skips, marker never required).
+# connection check writes /run/clusterio-connected once the controller reports the
+# host connected. Degrades to process-only for standalone hosts (no shared tokens
+# volume → no config-control.json → the check skips, marker never required).
 # start-period covers first boot incl. a possible Factorio download and the
-# guard's own connect window.
+# connection check's own time.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=240s --retries=4 \
   CMD sh -c 'grep -qa clusteriohost /proc/1/cmdline && { [ ! -f /clusterio/tokens/config-control.json ] || [ -f /run/clusterio-connected ]; }' || exit 1
 

@@ -6,7 +6,6 @@
 //   host-connected ID               host list      -> exit 0 if that host is connected
 //   resolve-host NAME [ID] [N]      host list      -> id of the host a seed folder names
 //   instance NAME FIELD             instance list  -> a field of the instance, "" if unset
-//   instances-before HOST_ID MS     instance list  -> running instances started before MS
 //   names                           save list      -> the names, one per line
 //   save-size NAME                  save list      -> the size of the save with that name
 //   mod-pack-id NAME                mod-pack list  -> id of the pack with exactly that name
@@ -33,10 +32,6 @@ const queries = {
     const instance = instances.find(i => i.name === name);
     return instance && (instance[field] ?? "");
   },
-  "instances-before": (instances, hostId, ms) => instances
-    .filter(i => String(i.assignedHost) === hostId && ["running", "starting"].includes(i.status)
-      && i.startedAtMs > 0 && i.startedAtMs < Number(ms))
-    .map(i => i.name).join("\n"),
   "save-size": (saves, name) => saves.find(save => save.name === name)?.size,
   "names": entries => entries.map(entry => entry.name).join("\n"),
   "mod-pack-id": (packs, name) => packs.find(p => p.name === name)?.id,

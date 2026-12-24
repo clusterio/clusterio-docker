@@ -82,6 +82,14 @@ jobs:
       - name: Export regeneration — headless hosts are refused
         run: bash tests/regenerate-export-guard.test.sh
 
+      - name: Compose — what EXPORT_HOST in .env means
+        run: |
+          value() { printf 'INIT_CLUSTERIO_ADMIN=x\n%s\n' "$1" > .env; docker compose config --format json | jq -r '.services["clusterio-controller"].environment.EXPORT_HOST'; }
+          [ "$(value '')" = 1 ] && [ "$(value 'EXPORT_HOST=2')" = 2 ] && [ "$(value 'EXPORT_HOST=0')" = 0 ] && [ "$(value 'EXPORT_HOST=')" = "" ] \
+            && echo "PASS: unset is 1, a number is kept, empty means no export" \
+            || { echo "FAIL: unset '$(value '')', empty '$(value 'EXPORT_HOST=')'"; exit 1; }
+          rm .env
+
       # Stubbed, no registry. release-pin.yml runs the script for real only when a
       # revision pin tag is pushed, so this is the check of it a pull request gets.
       - name: Revision pin — only main's images for the tagged commit

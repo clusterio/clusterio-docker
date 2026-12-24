@@ -232,8 +232,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | Variable | Required | Default | Description |
 |----------|:--------:|---------|-------------|
 | `INIT_CLUSTERIO_ADMIN` | **Yes** | — | Admin username (first run only) |
-| `CONTROLLER_HTTP_PORT` | No | `8080` | Web UI / API port |
-| `CONTROLLER_PUBLIC_ADDRESS` | No | — | Public URL for external access (sets `controller.public_url`) |
+| `CONTROLLER_HTTP_PORT` | No | `8080` | Web UI / API port (saved on the first run only; the readiness loop, health check and port mapping follow the variable) |
+| `CONTROLLER_PUBLIC_ADDRESS` | No | — | Public URL for external access (sets `controller.public_url`, first run only) |
 | `HOST_COUNT` | No | `0` (standalone) / `2` (compose) | Hosts `clusterio-host-1..N` the controller issues a token for (every start) and seeding waits for |
 | `HOST_WAIT_SECONDS` | No | `75` | Seconds seeding waits for `HOST_COUNT` hosts to connect before it seeds the connected ones |
 | `SEED_RETRY_WAIT_SECONDS` | No | `1800` | Seeding exited 75 (only hosts not connected) → a background pass waits up to this long for `HOST_COUNT` hosts, then seeds. `0` turns it off; not a whole number → ERROR, no retry. It waits for all `HOST_COUNT` hosts, so one that never connects delays the other late hosts to the full wait |
@@ -243,6 +243,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | `FACTORIO_USERNAME` | No | — | Factorio.com username |
 | `FACTORIO_TOKEN` | No | — | Factorio.com token |
 | `CLUSTERIO_NPM_PLUGINS` | No | — | npm plugins installed at start by `install-npm-plugins.cjs`: `name[@version]`, comma or space separated. Install failure, a non-plugin package or a moved `@clusterio/*` version → exit 1. Release target only |
+| `CLUSTERIO_LOG_TO_STDOUT` | No | `true` | Mirrors the on-disk cluster log to stdout with a `[cluster-log]` prefix |
+| `CONTROLLER_STATIC_CACHE_MODE` | No | `revalidate` | `/static` cache headers; `immutable` keeps Clusterio's own |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | No | — (Clusterio: `30`) | Written to `controller.log_retention_days` before start, every boot, when set. Whole number; `0` keeps logs forever; invalid → exit 1 |
 
 ### Host
@@ -252,6 +254,8 @@ Explicit CLUSTERIO_HOST_TOKEN takes precedence over the mounted token and decide
 | `CONTROLLER_URL` | No | `http://clusterio-controller:8080/` | Controller address |
 | `CLUSTERIO_HOST_TOKEN` | No | Auto from shared volume | Manual token override; also decides `host.id`. Rejected by the controller → exit 1 |
 | `CLUSTERIO_NPM_PLUGINS` | No | — | As on the controller |
+| `CLUSTERIO_LOG_TO_STDOUT` | No | `true` | As on the controller |
+| `FACTORIO_PORT_RANGE` | No | From N in the name | Game port range of this host. One host only, so not in `.env` |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | No | — (Clusterio: `30`) | Written to `host.log_retention_days` before start, every boot, when set. Whole number; `0` keeps logs forever; invalid → exit 1 |
 | `FACTORIO_USERNAME` | No | — | Factorio.com username — triggers runtime game client download on first startup |
 | `FACTORIO_TOKEN` | No | — | Factorio.com token (from factorio.com/profile) |

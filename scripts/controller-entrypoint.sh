@@ -31,6 +31,9 @@ fi
 # controller (mark_ready below) — clear any stale copy first.
 rm -f "$DATA_DIR/.seed-healthy"
 
+source /scripts/check-storage.sh
+check_storage /clusterio/static 0 '*'
+
 # Mirror Clusterio's on-disk cluster log to stdout (CLUSTERIO_LOG_TO_STDOUT).
 source /scripts/stream-logs.sh
 start_log_streamer /clusterio/logs/cluster cluster

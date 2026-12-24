@@ -180,6 +180,16 @@ try {
   await scenario("lifecycle",async()=>{
     for(const dir of ["data","mods","static","logs"])
       docker("exec","--user","clusterio",ctl,"sh","-c","printf retained > /clusterio/"+dir+"/keep");
+    // Model a restore that changed the owner of an existing log even though
+    // its parent is still writable. Also cover a whole root-owned directory.
+    for(const [name,role] of [[ctl,"controller"],[host,"host"]]) {
+      docker("exec",name,"sh","-ec",`mkdir -p logs/${role}
+        printf retained > logs/${role}/restore.log
+        chmod 644 logs/${role}/restore.log
+        ! gosu clusterio test -w logs/${role}/restore.log`);
+    }
+    docker("exec",ctl,"chown","0:0","mods","static");
+    docker("exec",host,"chown","0:0","logs");
     remove(host);remove(ctl);await startController();await restartHost();
     // Both were killed, the controller possibly before it saved the hosts it had just
     // created (it autosaves every 60s). Whether it kept them or issued new tokens, the host
@@ -188,12 +198,21 @@ try {
     for(const [name,role] of [[ctl,"controller"],[host,"host"]]) {
       assert.equal(local(name,role,"config","show",role+".allow_remote_updates"),"false");
       assert.equal(docker("exec",name,"cat","/clusterio/data/hook-calls"),"hook\nhook");
+      assert.equal(docker("exec","--user","clusterio",name,"sh","-ec",
+        `printf + >> logs/${role}/restore.log; cat logs/${role}/restore.log`),"retained+");
     }
+    docker("exec","--user","clusterio",ctl,"sh","-ec","touch mods/write-test static/write-test");
     for(const dir of ["data","mods","static","logs"])
       assert.equal(docker("exec",ctl,"cat","/clusterio/"+dir+"/keep"),"retained");
     const port=docker("port",ctl,"8080/tcp");assert.match(port,/^127\.0\.0\.1:\d+$/);
     const response=await fetch("http://"+port+"/static/keep",{signal:AbortSignal.timeout(10000)});
     assert.equal(response.status,200);assert.equal(await response.text(),"retained");
+    const blocked=run+"-readonly";
+    create(blocked,report.images.host,["-v",run+"-host-logs:/clusterio/logs:ro"]);
+    docker("start",blocked);
+    assert.equal(await exitCodeOf(blocked,"read-only logs refused"),1);
+    assert.match(logsOf(blocked),/ERROR: Clusterio cannot write to \/clusterio\/logs.*read-write/);
+    remove(blocked);
   });
   await scenario("first-setup",async()=>{
     // A first setup that did not finish is done again by the next start, whatever stopped it.

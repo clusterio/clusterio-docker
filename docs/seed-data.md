@@ -217,7 +217,7 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
 ```json
 {
   "instance.auto_start": true,
-  "factorio.version": "2.1",
+  "factorio.version": "stable",
   "factorio.settings": {
     "name": "My Server",
     "description": "A Factorio server",
@@ -231,9 +231,11 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
 }
 ```
 
-> **`factorio.version`**: `2.1` runs the newest 2.1 version. A headless host downloads it; a host
-> with the game client has exactly one version, the one it downloaded, and refuses an instance
-> that asks for another, such as `2.1.8`.
+> **`factorio.version`**: The examples use `stable`. Clusterio resolves the channel each
+> time the game starts. A partial version like `2.1` can select an experimental build.
+> A headless host downloads the requested version. A full client host checks for updates
+> at host startup. [Refresh the client](asset-export.md#updating-a-cached-client) if a new
+> stable release appeared while it was running. Editing a seed does not update an existing game.
 
 > **Game port**: leave `factorio.game_port` out. Each instance then gets a free port of its host,
 > starting at 34100 for `clusterio-host-1` and 34200 for `clusterio-host-2`. The compose file

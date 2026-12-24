@@ -69,14 +69,19 @@ git tag mints an immutable pin. `main` also publishes a convenience pair tag `:m
 rebuild). Custom/fork lines (see Branch model) publish under their branch name instead, e.g.
 `:factorio-2.2` + `:factorio-2.2-clusterio-<version>`.
 
-> **The images bundle no Factorio** (see the licensing note below). The host downloads the mod
-> pack's target *headless* version at runtime. The full client is in an image only when that
+> **The images bundle no Factorio** (see the licensing note below). The host downloads the
+> instance's target *headless* version at runtime. The full client is in an image only when that
 > image was built with `INSTALL_FACTORIO_CLIENT` (such images must stay private); otherwise a
 > host with Factorio credentials downloads it to `/opt/factorio-client` at start. That is why `BUILD_INFO`
 > records `clusterioVersion` and `clusterioTarget` and has no `factorioVersion` field: the
-> Factorio version is a runtime property of the mod pack. A `factorio-*` **branch** tag names a
+> Factorio version is a runtime property of the instance. A `factorio-*` **branch** tag names a
 > configuration target (entrypoint defaults, seeded mod pack, DLC enable list, the Factorio
 > version CI tests against), not baked game content.
+
+New example games follow Factorio's `stable` channel. Seeding leaves existing games alone.
+To hold a game at a specific release, set its `factorio.version` to the full version number.
+On a graphical host, set `FACTORIO_CLIENT_TAG` to that version too. See
+[updating a cached client](docs/asset-export.md#updating-a-cached-client).
 
 ### Branch model
 
@@ -325,10 +330,10 @@ The folders are created if they are missing, and their files belong to the conta
 | `HOST_NAME` | Container hostname | Host name; `clusterio-host-N` reads the token file `clusterio-host-N.token`, and N picks the default port range |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | *(unset: Clusterio's `30`)* | As on the controller, written to `host.log_retention_days` |
 | `CLUSTERIO_NPM_PLUGINS` | *(unset)* | As on the controller; set the same list on every host |
-| `FACTORIO_USERNAME` | *(unset)* | Factorio.com username — triggers runtime game client download on first startup |
+| `FACTORIO_USERNAME` | *(unset)* | Factorio.com username — with the token, checks for a matching client on each host start |
 | `FACTORIO_TOKEN` | *(unset)* | Factorio.com token from [factorio.com/profile](https://factorio.com/profile) |
 | `FACTORIO_CLIENT_BUILD` | `expansion` | Runtime client variant: `expansion` (Space Age) or `alpha` (base game) |
-| `FACTORIO_CLIENT_TAG` | `stable` | Factorio client version tag for runtime download |
+| `FACTORIO_CLIENT_TAG` | `stable` | Client release channel or exact version to cache on host startup. The instance selects which version runs. |
 | `SKIP_CLIENT` | `false` | Force headless server even when the game client is available |
 | `FACTORIO_PORT_RANGE` | Auto from the name's number N: `34000 + N × 100` to `+99` (N=1 → `34100-34199`, N=10 → `35000-35099`) | Override the auto-derived game port range (e.g., `34100-34199`) |
 

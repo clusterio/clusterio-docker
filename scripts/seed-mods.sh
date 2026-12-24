@@ -25,6 +25,9 @@ SEED_MODS_DIR="/clusterio/seed-data/mods"
 # forever on a controller that does not answer (see seed-instances.sh).
 CTL_ACTION_TIMEOUT="${CTL_ACTION_TIMEOUT:-60}"
 CTL_TRANSFER_TIMEOUT="${CTL_TRANSFER_TIMEOUT:-300}"
+# A brief failure must not hold up the setup of a whole cluster, so an upload is tried again.
+UPLOAD_TRIES=3
+UPLOAD_PAUSE=5
 
 if [ ! -d "$SEED_MODS_DIR" ]; then
   exit 0
@@ -59,13 +62,31 @@ mod_ctl() {
 # Track mods to add to the mod pack
 MOD_NAMES=()
 declare -A MOD_VERSIONS=() FAILED_MODS=()
+
+# upload_mod <file>: returns 1, with REASON, when no try worked.
+upload_mod() {
+  local try rc
+  for ((try = 1; ; try++)); do
+    rc=0
+    mod_ctl "$CTL_TRANSFER_TIMEOUT" mod upload "$1" || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    if [ "$try" -ge "$UPLOAD_TRIES" ]; then
+      # Without an answer to any try the controller is stuck: the other mods get one try each,
+      # or the start would wait for hours.
+      if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then UPLOAD_TRIES=1; fi
+      return 1
+    fi
+    echo "    Upload failed ($REASON), trying again in ${UPLOAD_PAUSE}s..."
+    sleep "$UPLOAD_PAUSE"
+  done
+}
 FAILED_UPLOADS=0
 
 for mod_file in "${MOD_FILES[@]}"; do
   mod_filename=$(basename "$mod_file" .zip)
   echo "  Uploading: ${mod_filename}.zip"
   uploaded=true
-  if ! mod_ctl "$CTL_TRANSFER_TIMEOUT" mod upload "$mod_file"; then
+  if ! upload_mod "$mod_file"; then
     uploaded=false
     FAILED_UPLOADS=$((FAILED_UPLOADS + 1))
     echo "    ERROR: could not upload ${mod_filename}.zip: $REASON" >&2

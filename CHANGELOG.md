@@ -17,8 +17,8 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   was added all the same, on every start, and an instance starts only if the controller has every
   mod of its pack. An entry that is in your mod pack already stays there: remove it in the web UI.
 - **While a cluster is being set up, no instances are created until every seed mod is there.**
-  Factorio removes from a save what belongs to a missing mod. Correct or remove the mod that the
-  log names and restart the controller.
+  Factorio removes from a save what belongs to a missing mod. An upload is tried three times. If
+  it still fails, correct or remove the mod that the log names and restart the controller.
 - **The log says why a mod was not uploaded or not added.** It said "may already exist" and "may
   already be added", which are never the reason. Seed mods that were added to no mod pack,
   because `DEFAULT_MOD_PACK` was not found, are reported too.

@@ -20,6 +20,14 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   - A data volume that is stuck like this is repaired by the next start with
     `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
   - The repair does not touch files that are already in the controller's database.
+- **Hosts no longer restart instances that are running normally.** Host image. After a restart
+  of a host, its "boot-race guard" stopped and started auto-start instances again, which
+  disconnected players who had already joined. Clusterio starts those instances only after the
+  controller's plugin list has arrived, so the restart was not needed.
+  - The `boot-race guard:` lines in `docker logs` are gone. Tools that wait for them, or for
+    `/clusterio/data/boot-race-guard.log`, must stop doing so. `connection check: connected`
+    marks the moment from which the host can become healthy; what "healthy" means is unchanged.
+  - The first start removes the guard's old files from the host's data volume.
 
 ## 2026-12-23
 

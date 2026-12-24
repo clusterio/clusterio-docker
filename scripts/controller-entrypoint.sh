@@ -141,7 +141,7 @@ if [ "$FIRST_RUN" = true ]; then
   # create-ctl-config bakes ctl.controller_url from controller.public_url, which this
   # container may not be able to reach (reverse proxy, no hairpin NAT) — and clusterioctl
   # hangs on an unreachable controller instead of failing. Everything in this container
-  # dials loopback; the host guard derives its own copy from CONTROLLER_URL.
+  # dials loopback; the host's connection check derives its own copy from CONTROLLER_URL.
   # This call edits the file and contacts no controller, so it needs no time limit.
   gosu clusterio npx clusterioctl --log-level error config set ctl.controller_url "http://localhost:${CONTROLLER_HTTP_PORT:-8080}/" --config "$CONTROL_CONFIG"
   chown clusterio:clusterio "$CONTROL_CONFIG"

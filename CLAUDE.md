@@ -48,7 +48,7 @@ clusterio-docker/
 │   ├── prometheus.yml             # Optional Prometheus scrape config (token-gated /metrics)
 │   ├── regenerate-export-data.sh  # Controller: re-runs export-data for an instance; refuses headless hosts
 │   ├── stream-logs.sh             # Sourced by both entrypoints: mirrors on-disk logs to stdout ([cluster-log])
-│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the boot-race guard
+│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the host's connection check
 │   ├── check-plugin-resolution.cjs  # Used by verify-cli.cjs: shared @clusterio dependency resolution
 │   └── patches/disable-immutable-cache.js  # Controller: /static revalidation patch (CONTROLLER_STATIC_CACHE_MODE)
 ├── seed-data/                     # Example seed data (used by CI tests)
@@ -149,7 +149,7 @@ clusterio-docker/
    ├── any other answer (a controller older than Clusterio 2.1 answers 404) → step 9
    └── check could not run → exit 1
    (SIGTERM during the client download in step 4 or during steps 6–8 → "Stopped before the host started", exit 143)
-9. Start the boot-race guard in background, start host (exec)
+9. Start the connection check in background (writes the health check's marker once the controller reports the host connected), start host (exec)
 ```
 
 ### Seeding Flow (`seed-instances.sh`)

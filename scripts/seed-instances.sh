@@ -10,9 +10,12 @@
 #   - *.zip          → uploaded as saves
 #   - instance.json  (optional) → native Clusterio instance config
 #
-# instance.json is the standard Clusterio InstanceConfig format. Fields that
-# are environment-specific (IDs, tokens, assigned host) are automatically
-# skipped. All other fields are applied via `clusterioctl instance config set`.
+# instance.json is the standard Clusterio InstanceConfig format, read by instance-config.cjs.
+# Fields that are environment-specific (IDs, tokens, assigned host) are skipped. All other
+# fields are applied via `clusterioctl instance config set`.
+#
+# An instance that seeding has begun and not finished has a file in SEED_STATE_DIR. The next
+# run continues with it, and until it is finished it does not start by itself.
 # Exit status: 0 when every instance is seeded or skipped; 75 when every failure is an
 # instance not created because its host is not connected; 1 for any other failure.
 
@@ -29,6 +32,9 @@ HOST_COUNT="${2:-0}"
 # the script at a fixture tree. Production always uses the mounted default.
 SEED_DATA_DIR="${SEED_DATA_DIR:-/clusterio/seed-data}"
 TOKENS_DIR="${TOKENS_DIR:-/clusterio/tokens}"
+# One file per unfinished instance, named like it. It holds a line `uploading NAME` for each
+# save seeding began to upload and `uploaded NAME` for each that arrived.
+SEED_STATE_DIR="${SEED_STATE_DIR:-/clusterio/data/.seed-unfinished}"
 # How long an auto-started instance gets to reach "running". Overridable for the same test.
 START_WAIT_SECONDS="${START_WAIT_SECONDS:-120}"
 # How long seeding polls for HOST_COUNT hosts to connect, HOST_POLL_SECONDS apart, before it
@@ -67,39 +73,39 @@ ctl_seed() { ctl_seed_within "$CTL_ACTION_TIMEOUT" "$@"; }
 
 # ctl_seed_within <seconds> <what> <clusterioctl arguments...>
 ctl_seed_within() {
-  local limit="$1" what="$2"; shift 2
-  local err rc=0
+  local limit="$1" what="$2" rc=0; shift 2
+  ctl_run "$limit" "$@" || rc=$?
+  [ "$rc" -eq 0 ] || seed_failed "$what" "$limit" "$rc"
+  return "$rc"
+}
+
+# ctl_run <seconds> <clusterioctl arguments...>: leaves the error text in CTL_ERR.
+ctl_run() {
+  local limit="$1" rc=0; shift
   # 2>&1 >/dev/null keeps stderr and drops stdout: the table output is noise
   # here, the error text is the whole point.
-  err=$(timeout -k 5 "$limit" gosu clusterio npx clusterioctl --log-level error "$@" \
+  CTL_ERR=$(timeout -k 5 "$limit" gosu clusterio npx clusterioctl --log-level error "$@" \
     --config "$CONTROL_CONFIG" 2>&1 >/dev/null) || rc=$?
+  return "$rc"
+}
+
+# seed_failed <what> <seconds> <exit status>: reports a failed ctl_run and counts it.
+seed_failed() {
+  local what="$1" limit="$2" rc="$3"
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     # timeout's own statuses: stopped at the limit (124), or killed after ignoring that (137).
     # Only the client was cut off: the controller may have carried the command out.
     echo "      ERROR: $what got no answer within ${limit}s; stopped waiting. The controller may still have applied it." >&2
-    SEED_FAILURES=$((SEED_FAILURES + 1))
-  elif [ "$rc" -ne 0 ]; then
+  else
     echo "      ERROR: $what failed (exit $rc)" >&2
-    if [ -n "$err" ]; then
-      printf '        %s\n' "$err" >&2
+    if [ -n "$CTL_ERR" ]; then
+      printf '        %s\n' "$CTL_ERR" >&2
     else
       echo "        (command produced no error output)" >&2
     fi
-    SEED_FAILURES=$((SEED_FAILURES + 1))
   fi
-  return "$rc"
+  SEED_FAILURES=$((SEED_FAILURES + 1))
 }
-
-# Fields that must NOT be seeded — they are runtime/environment-specific
-SKIP_FIELDS=(
-  "instance.id"
-  "instance.name"
-  "instance.assigned_host"
-  "factorio.host_assigned_game_port"
-  "factorio.rcon_port"
-  "factorio.rcon_password"
-  "factorio.mod_pack_id"
-)
 
 if [ ! -d "$SEED_DATA_DIR/hosts" ]; then
   echo "No seed-data/hosts directory found, skipping instance seeding."
@@ -160,80 +166,84 @@ resolve_host_id() {
 }
 
 # ---------------------------------------------------------------------------
-# Check if a field should be skipped
+# What seeding has begun and not finished. Written as clusterio, who owns the data volume.
 # ---------------------------------------------------------------------------
-should_skip_field() {
-  local field="$1"
-  for skip in "${SKIP_FIELDS[@]}"; do
-    if [ "$field" = "$skip" ]; then
-      return 0
-    fi
-  done
-  # Skip internal Clusterio metadata
-  if [ "$field" = "_warning" ]; then
-    return 0
-  fi
-  return 1
-}
+begin_unfinished() { gosu clusterio mkdir -p "$SEED_STATE_DIR"; gosu clusterio touch "$SEED_STATE_DIR/$1"; }
+is_unfinished() { [ -f "$SEED_STATE_DIR/$1" ]; }
+end_unfinished() { gosu clusterio rm -f "$SEED_STATE_DIR/$1"; }
+note_save() { echo "$2 $3" | gosu clusterio tee -a "$SEED_STATE_DIR/$1" >/dev/null; }
+save_has_state() { grep -qxF "$2 $3" "$SEED_STATE_DIR/$1"; }
 
 # ---------------------------------------------------------------------------
-# Apply instance.json configuration
+# apply_instance_config <instance> <instance.json>
+# Returns 1 when Clusterio refused a setting of its own. A setting of a plugin that this
+# cluster does not have is only reported: it changes nothing that runs here.
 # ---------------------------------------------------------------------------
 apply_instance_config() {
-  local instance_name="$1"
-  local config_file="$2"
-  local applied=0
+  local instance_name="$1" config_file="$2"
+  local applied=0 rc refused=0 field value
 
   echo "      Applying instance.json configuration..."
-
-  # Extract all top-level keys and their values from instance.json
-  # Uses a simple line-by-line approach for flat keys and JSON for objects
-  while IFS= read -r line; do
-    # Match "key": value lines (top-level only, not nested inside objects)
-    local field value
-    field=$(echo "$line" | sed -n 's/^[[:space:]]*"\([^"]*\)"[[:space:]]*:.*/\1/p')
-
-    if [ -z "$field" ]; then
-      continue
+  while IFS= read -r -d '' field && IFS= read -r -d '' value; do
+    rc=0
+    ctl_run "$CTL_ACTION_TIMEOUT" instance config set "$instance_name" "$field" "$value" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      applied=$((applied + 1))
+    elif [[ "$CTL_ERR" == *"No field named '$field'"* && "$field" != instance.* && "$field" != factorio.* ]]; then
+      echo "        WARNING: '$field' in instance.json was not applied: this cluster has no plugin with that setting" >&2
+    else
+      seed_failed "setting '$field' of '$instance_name'" "$CTL_ACTION_TIMEOUT" "$rc"
+      refused=$((refused + 1))
     fi
-
-    if should_skip_field "$field"; then
-      continue
-    fi
-
-    # Extract the value — handle objects (factorio.settings) specially.
-    # Pass the file path and key as argv (NOT interpolated into the script body)
-    # so apostrophes or special chars in a path/field can't break or inject.
-    value=$(gosu clusterio node -e '
-      const [, file, key] = process.argv;
-      const val = JSON.parse(require("fs").readFileSync(file, "utf8"))[key];
-      if (val === null || val === undefined) process.stdout.write("");
-      else if (typeof val === "object") process.stdout.write(JSON.stringify(val));
-      else process.stdout.write(String(val));
-    ' "$config_file" "$field" 2>/dev/null) || continue
-
-    if [ -z "$value" ]; then
-      continue
-    fi
-
-    timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance config set \
-      "$instance_name" "$field" "$value" \
-      --config "$CONTROL_CONFIG" >/dev/null 2>/dev/null || {
-        echo "        Warning: Failed to set $field"
-        continue
-      }
-    applied=$((applied + 1))
-  done < "$config_file"
+  done < <(gosu clusterio node "$SCRIPT_LIB_DIR/instance-config.cjs" settings "$config_file")
 
   echo "      Applied $applied config field(s)"
+  [ "$refused" -eq 0 ]
 }
 
 # ---------------------------------------------------------------------------
-# Seed a single instance
+# upload_saves <instance> <instance folder>
+# Uploads the saves that have not arrived yet. Returns 1 when one is still missing.
 # ---------------------------------------------------------------------------
-# seed_instance <instance-dir> <host-id> <host-number> <host-name>
-# host-id addresses the host in clusterioctl; host-number (clusterio-host-N) is what
-# EXPORT_HOST names.
+upload_saves() {
+  local instance_name="$1" instance_dir="$2" save_file save_name failed=0
+  for save_file in "${instance_dir}"*.zip; do
+    [ -f "$save_file" ] || continue
+    save_name=$(basename "$save_file")
+    if save_has_state "$instance_name" uploaded "$save_name"; then continue; fi
+    echo "      Uploading save: $save_name (waits up to ${CTL_TRANSFER_TIMEOUT}s for the controller)"
+    note_save "$instance_name" uploading "$save_name"
+    if ctl_seed_within "$CTL_TRANSFER_TIMEOUT" "save upload '$save_name' -> '$instance_name'" \
+        instance save upload "$instance_name" "$save_file"; then
+      note_save "$instance_name" uploaded "$save_name"
+    else
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
+# ---------------------------------------------------------------------------
+# saves_are_ours <instance>
+# For an unfinished instance of an earlier run. Returns 0 when every save it has came from
+# seeding, and notes the ones that arrived without being noted (Clusterio gives a save its name
+# once it is complete); 1 when it has another save, 2 when the saves can't be listed.
+# A save uploaded now would be the newest one, which is the one an instance loads: uploading
+# into an instance that somebody has played on would bring back the old world.
+# ---------------------------------------------------------------------------
+saves_are_ours() {
+  local instance_name="$1" list name names
+  list=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error instance save list "$instance_name" --output json \
+    --config "$CONTROL_CONFIG" 2>/dev/null) || return 2
+  names=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" names <<<"$list" 2>/dev/null) || return 2
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if save_has_state "$instance_name" uploaded "$name"; then continue; fi
+    save_has_state "$instance_name" uploading "$name" || return 1
+    note_save "$instance_name" uploaded "$name"
+  done <<<"$names"
+}
+
 seed_instance() {
   local instance_dir="$1"
   local host_id="$2"
@@ -241,6 +251,7 @@ seed_instance() {
   local host_label="host $4 (id $2)"
   local instance_name
   instance_name=$(basename "$instance_dir")
+  local config_file="${instance_dir}instance.json" auto_start_setting=""
 
   # Idempotency check: skip an instance with this name that already has a host. The controller
   # accepts a second instance of the same name, so without an answer nothing is created:
@@ -258,7 +269,13 @@ seed_instance() {
   if [ "$probe_rc" -eq 0 ]; then
     assigned_host=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" assignedHost <<<"$instances" 2>/dev/null) || probe_rc=2
   fi
-  if [ "$probe_rc" -eq 0 ] && [ -n "$assigned_host" ]; then
+  # Where to continue with an instance that an earlier run began: at its settings while it has
+  # no host, at its saves once it has one.
+  local continue_at=create
+  if [ "$probe_rc" -eq 0 ] && is_unfinished "$instance_name"; then
+    continue_at=settings
+    [ -z "$assigned_host" ] || continue_at=saves
+  elif [ "$probe_rc" -eq 0 ] && [ -n "$assigned_host" ]; then
     echo "    Instance '$instance_name' already exists — skipping"
     return 0
   elif [ "$probe_rc" -eq 0 ]; then
@@ -270,13 +287,32 @@ seed_instance() {
     SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
   fi
+
+  # Read before anything is created: a mistake in the file is corrected there, and the next
+  # run then starts from the beginning.
+  if [ -f "$config_file" ]; then
+    local parse_err
+    parse_err=$(mktemp)
+    if ! auto_start_setting=$(gosu clusterio node "$SCRIPT_LIB_DIR/instance-config.cjs" auto-start "$config_file" 2>"$parse_err"); then
+      echo "    ERROR: $config_file can't be used, so instance '$instance_name' is not seeded: $(cat "$parse_err")" >&2
+      rm -f "$parse_err"
+      SEED_FAILURES=$((SEED_FAILURES + 1))
+      return 1
+    fi
+    rm -f "$parse_err"
+  fi
+
   # Only for a connected host: the controller refuses to assign to one that is not connected.
   local hosts connected_rc=0
   hosts=$(timeout -k 5 "$CTL_LOOKUP_TIMEOUT" gosu clusterio npx clusterioctl --log-level error host list --output json \
     --config "$CONTROL_CONFIG" 2>/dev/null) || connected_rc=2
   [ "$connected_rc" -ne 0 ] || node "$SCRIPT_LIB_DIR/ctl-json.cjs" host-connected "$host_id" <<<"$hosts" >/dev/null 2>&1 || connected_rc=$?
   if [ "$connected_rc" -eq 1 ]; then
-    echo "    WARNING: $host_label is not connected, so instance '$instance_name' is not created yet." >&2
+    if [ "$continue_at" = create ]; then
+      echo "    WARNING: $host_label is not connected, so instance '$instance_name' is not created yet." >&2
+    else
+      echo "    WARNING: $host_label is not connected, so seeding does not continue with instance '$instance_name' yet." >&2
+    fi
     SEED_DEFERRALS=$((SEED_DEFERRALS + 1))
     SEED_FAILURES=$((SEED_FAILURES + 1))
     return 1
@@ -286,79 +322,82 @@ seed_instance() {
     return 1
   fi
 
-  echo "    Creating instance: $instance_name"
-
-  # Create the instance. Everything below depends on it existing, so bail out of
-  # this instance rather than running assign/upload/start against nothing.
-  ctl_seed "instance create '$instance_name'" instance create "$instance_name" || {
-    echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
-    return 1
-  }
-
-  # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
-  # instance reaches its host with notify=true and can fault a host that is starting it.
-  # Assign then delivers the finished config once, with notify=false.
-  # Order pinned by tests/seed-instances-order.test.sh.
-  if [ -f "${instance_dir}instance.json" ]; then
-    apply_instance_config "$instance_name" "${instance_dir}instance.json"
-  fi
-
-  # Assign to host. An unassigned instance cannot start, so the same applies.
-  echo "      Assigning to $host_label"
-  ctl_seed "instance assign '$instance_name' -> host $host_id" \
-    instance assign "$instance_name" "$host_id" || {
-    echo "      Skipping remaining steps for '$instance_name' — it is not assigned to a host." >&2
-    return 1
-  }
-
-  # auto_pause foot-gun visibility: a headless server with Factorio's default
-  # auto_pause=true pauses at 0 players, silently freezing on_tick plugin
-  # pipelines while RCON keeps answering. Not enforced (game semantics belong
-  # to the consumer) — but made visible (docs/seed-data.md).
-  if [ ! -f "${instance_dir}instance.json" ] || ! grep -q '"auto_pause"' "${instance_dir}instance.json"; then
-    echo "      INFO: '$instance_name' has no explicit auto_pause setting — headless servers pause at 0 players, freezing on_tick plugins (see docs/seed-data.md)"
-  fi
-
-  # Upload save files (.zip). A failed upload used to be entirely silent and the
-  # instance then auto-started on a FRESH map — a silently wrong world that looks
-  # healthy. Fail loudly and leave it stopped for the operator instead.
-  local save_upload_failed=false
-  for save_file in "${instance_dir}"*.zip; do
-    if [ -f "$save_file" ]; then
-      local save_name
-      save_name=$(basename "$save_file")
-      echo "      Uploading save: $save_name (waits up to ${CTL_TRANSFER_TIMEOUT}s for the controller)"
-      ctl_seed_within "$CTL_TRANSFER_TIMEOUT" "save upload '$save_name' -> '$instance_name'" \
-        instance save upload "$instance_name" "$save_file" || save_upload_failed=true
+  if [ "$continue_at" = saves ]; then
+    echo "    Continuing with instance '$instance_name', which an earlier start did not finish"
+    local started_at ours_rc=0
+    started_at=$(node "$SCRIPT_LIB_DIR/ctl-json.cjs" instance "$instance_name" startedAtMs <<<"$instances" 2>/dev/null) || true
+    saves_are_ours "$instance_name" || ours_rc=$?
+    if [ "$ours_rc" -eq 2 ]; then
+      echo "      ERROR: could not list the saves of '$instance_name', so seeding does not continue with it." >&2
+      SEED_FAILURES=$((SEED_FAILURES + 1))
+      return 1
+    elif [ "$ours_rc" -eq 1 ] || [ "${started_at:-0}" != 0 ]; then
+      echo "      WARNING: '$instance_name' was started or got a save from somebody else since then. Seeding leaves it as it is and uploads nothing more to it." >&2
+      end_unfinished "$instance_name"
+      return 0
     fi
-  done
-
-  # Determine auto_start from instance.json (default: true)
-  local auto_start=true
-  if [ -f "${instance_dir}instance.json" ]; then
-    local parsed parse_rc=0 parse_err_file
-    parse_err_file=$(mktemp)
-    parsed=$(gosu clusterio node -e '
-      const cfg = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      process.stdout.write(String(cfg["instance.auto_start"] ?? true));
-    ' "${instance_dir}instance.json" 2>"$parse_err_file") || parse_rc=$?
-    if [ "$parse_rc" -ne 0 ]; then
-      # Malformed instance.json used to fall through silently to auto_start=true,
-      # so a typo'd config started an instance the operator meant to keep stopped.
-      echo "      WARNING: could not read instance.auto_start from ${instance_dir}instance.json — defaulting to true" >&2
-      sed 's/^/        /' "$parse_err_file" >&2 || true
-    elif [ "$parsed" = "false" ]; then
-      auto_start=false
+  else
+    if [ "$continue_at" = create ]; then
+      echo "    Creating instance: $instance_name"
+      # Noted first: a run that is stopped right after the create must recognise it as its own.
+      begin_unfinished "$instance_name"
+      # Everything below depends on it existing, so bail out of this instance rather than
+      # running assign/upload/start against nothing.
+      local create_rc=0
+      ctl_seed "instance create '$instance_name'" instance create "$instance_name" || create_rc=$?
+      if [ "$create_rc" -ne 0 ]; then
+        echo "      Skipping remaining steps for '$instance_name' — it was not created." >&2
+        # Without an answer the controller may still create it, so that one stays noted.
+        if [ "$create_rc" -ne 124 ] && [ "$create_rc" -ne 137 ]; then end_unfinished "$instance_name"; fi
+        return 1
+      fi
+    else
+      echo "    Continuing with instance '$instance_name', which an earlier start did not finish"
     fi
-    rm -f "$parse_err_file"
+
+    # Applied while the instance is still UNASSIGNED: config pushed to an ASSIGNED
+    # instance reaches its host with notify=true and can fault a host that is starting it.
+    # Assign then delivers the finished config once, with notify=false.
+    # Order pinned by tests/seed-instances-order.test.sh.
+    if [ -f "$config_file" ] && ! apply_instance_config "$instance_name" "$config_file"; then
+      echo "      Skipping remaining steps for '$instance_name': it would run without the settings above. Correct $config_file and restart the controller; seeding then continues with it." >&2
+      return 1
+    fi
+
+    # Assign to host. An unassigned instance cannot start, so the same applies.
+    echo "      Assigning to $host_label"
+    ctl_seed "instance assign '$instance_name' -> host $host_id" \
+      instance assign "$instance_name" "$host_id" || {
+      echo "      Skipping remaining steps for '$instance_name' — it is not assigned to a host." >&2
+      return 1
+    }
+
+    # auto_pause foot-gun visibility: a headless server with Factorio's default
+    # auto_pause=true pauses at 0 players, silently freezing on_tick plugin
+    # pipelines while RCON keeps answering. Not enforced (game semantics belong
+    # to the consumer) — but made visible (docs/seed-data.md).
+    if [ ! -f "$config_file" ] || ! grep -q '"auto_pause"' "$config_file"; then
+      echo "      INFO: '$instance_name' has no explicit auto_pause setting — headless servers pause at 0 players, freezing on_tick plugins (see docs/seed-data.md)"
+    fi
   fi
 
-  # A missing save is not a reason to run a fresh map under the intended name.
-  if [ "$save_upload_failed" = "true" ]; then
-    echo "      NOT auto-starting '$instance_name': a save upload failed, so starting it now would create a new world. Fix the upload, then start it manually." >&2
-    auto_start=false
+  # An instance without its save starts on a new map: a wrong world that looks healthy. So it
+  # is not started here, and its host does not start it either, because instance.auto_start is
+  # set only once all saves are there.
+  if ! upload_saves "$instance_name" "$instance_dir"; then
+    echo "      NOT starting '$instance_name': a save is missing, so it would create a new world. The next start of the controller uploads it again, as long as nobody has started the instance or given it another save." >&2
+    return 1
   fi
 
+  # The one setting that follows the assign. A host reads it when it starts, and nothing reacts
+  # to a change of it, so it can't fault a host that is starting the instance.
+  if [ -n "$auto_start_setting" ]; then
+    ctl_seed "setting 'instance.auto_start' of '$instance_name'" \
+      instance config set "$instance_name" instance.auto_start "$auto_start_setting" || return 1
+  fi
+  end_unfinished "$instance_name"
+
+  local auto_start="${auto_start_setting:-true}"
   if [ "$auto_start" = "true" ]; then
     # Export game data before starting if this host is the designated export host.
     # EXPORT_HOST env var specifies which host number (clusterio-host-N) has the
@@ -443,15 +482,9 @@ for host_dir in "$SEED_DATA_DIR/hosts"/*/; do
   fi
 
   host_name=$(basename "$host_dir")
-  # Extract the host number from the folder name (e.g., clusterio-host-1 -> 1),
-  # read as decimal like configure-host.cjs does (clusterio-host-08 -> 8).
-  host_number=$(echo "$host_name" | grep -oE '[0-9]+$' || echo "")
-
-  if [ -z "$host_number" ]; then
-    echo "  Warning: Could not extract host number from '$host_name', skipping"
-    continue
-  fi
-  host_number=$(sed -E 's/^0+([0-9])/\1/' <<<"$host_number")
+  # The host number from the folder name (e.g., clusterio-host-1 -> 1), read as decimal like
+  # configure-host.cjs does (clusterio-host-08 -> 8). Empty for a host with a name of its own.
+  host_number=$(grep -oE '[0-9]+$' <<<"$host_name" | sed -E 's/^0+([0-9])/\1/' || true)
 
   resolve_rc=0
   host_id=$(resolve_host_id "$host_name" "$host_number") || resolve_rc=$?
@@ -459,7 +492,7 @@ for host_dir in "$SEED_DATA_DIR/hosts"/*/; do
     if [ "$resolve_rc" -eq 2 ]; then
       echo "  ERROR: could not list the controller's hosts, so seed folder '$host_name' has no host to go to. Skipping its instances." >&2
     else
-      echo "  ERROR: no registered host matches seed folder '$host_name' — is HOST_COUNT at least $host_number, and did the host get a token? Skipping its instances." >&2
+      echo "  ERROR: no registered host matches seed folder '$host_name' — the folder has the name of its host. The controller sets up clusterio-host-1 to clusterio-host-HOST_COUNT (now $HOST_COUNT). Skipping its instances." >&2
     fi
     SEED_FAILURES=$((SEED_FAILURES + 1))
     continue

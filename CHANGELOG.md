@@ -11,6 +11,26 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-24
+
+Controller image, first setup of a cluster from `seed-data`:
+
+- **Every setting in `instance.json` is applied.** Only settings at the start of a line of their
+  own were found, so a file on one line was ignored, and the instance started without its
+  password and visibility. A file that is not valid JSON is now an `ERROR`, and nothing is
+  created for it.
+- **A setting that Clusterio refuses is an `ERROR` with its reason, and the instance does not
+  start without it.** It was a warning without a reason. Settings of plugins that the cluster
+  does not have stay a warning.
+- **A save that did not arrive is uploaded by the next start.** That start used to skip the
+  instance and report the setup as complete, and the instance could start on a new map. It does
+  not start until its saves are there. Seeding never uploads to an instance that somebody has
+  started or given a save.
+- **After an error, correct the file and restart the controller.** Seeding continues with
+  instances that it had begun, noted in `/clusterio/data/.seed-unfinished`.
+- **A folder in `seed-data/hosts` can have the name of any host,** also one without a number. A
+  folder that matches no host is now an `ERROR` instead of a skipped one.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

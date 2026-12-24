@@ -307,8 +307,9 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     # permanently bad instance.json, and marking the controller unhealthy would
     # block hosts (they gate on controller health) — turning a partial seeding
     # failure into a dead cluster. Instead: stay up, be loud, and withhold the
-    # marker so the next start retries. It skips an existing instance that has
-    # a host; an existing one without a host is a failure until it has one.
+    # marker so the next start continues with what is unfinished. It skips an
+    # existing instance that has a host and is finished; one without a host that seeding did
+    # not begin is a failure until it has one.
     echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else

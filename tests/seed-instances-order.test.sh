@@ -1,7 +1,10 @@
 #!/bin/bash
 # seed-instances-order.test.sh
 #
-# Asserts seed-instances.sh never pushes instance config after `instance assign`,
+# Asserts seed-instances.sh pushes no instance config after `instance assign`, except
+# instance.auto_start once every save has arrived; applies every setting of a valid
+# instance.json however it is written; continues with an instance that an earlier run left
+# unfinished;
 # addresses each seed folder's host by the id its token names (falling back to the
 # host's name, then id N), gives up at once on a start the controller refuses for
 # missing plugin mods, creates no instance for a host that is not connected (exit 75 when
@@ -33,18 +36,21 @@ pass() { echo "PASS: $*"; }
 # non-matching grep aborts the test under `set -e` + pipefail.
 first_line() { grep -nF -- "$2" "$1" 2>/dev/null | head -1 | cut -d: -f1 || true; }
 last_line()  { grep -nF -- "$2" "$1" 2>/dev/null | tail -1 | cut -d: -f1 || true; }
+# The last config push that is not instance.auto_start, which has a rule of its own.
+last_config() { grep -nF -- "instance config set $2" "$1" 2>/dev/null | grep -vF " instance.auto_start " | tail -1 | cut -d: -f1 || true; }
 
 # check_order <log> <instance-name> <expect-config: yes|no>
 # Echoes the reasons it rejected the log; returns 0 only if every rule holds.
 check_order() {
   local log="$1" name="$2" expect_config="$3"
-  local create assign upload start last_config rc=0
+  local create assign upload start last_config auto rc=0
 
   create=$(first_line "$log" "instance create $name")
   assign=$(first_line "$log" "instance assign $name")
   upload=$(first_line "$log" "instance save upload $name")
   start=$(first_line "$log" "instance start $name")
-  last_config=$(last_line "$log" "instance config set $name")
+  last_config=$(last_config "$log" "$name")
+  auto=$(first_line "$log" "instance config set $name instance.auto_start ")
 
   # Presence first: an empty or mis-shimmed log has nothing to compare, so every
   # ordering rule below would hold vacuously.
@@ -66,6 +72,11 @@ check_order() {
     rc=1
   fi
   # upload and start both need an assigned host, so they stay after assign.
+  # A host that restarts starts every instance with auto_start, so it is set after the saves.
+  if [ -n "$auto" ] && { [ "$auto" -lt "$(last_line "$log" "instance save upload $name")" ] || [ "$auto" -gt "$start" ]; }; then
+    echo "  instance.auto_start for $name at line $auto is not between the last save upload and start ($start)"
+    rc=1
+  fi
   [ "$create" -lt "$assign" ] || { echo "  create ($create) is not before assign ($assign)"; rc=1; }
   [ "$upload" -gt "$assign" ] || { echo "  save upload ($upload) is not after assign ($assign)"; rc=1; }
   [ "$start" -gt "$upload" ]  || { echo "  start ($start) is not after save upload ($upload)"; rc=1; }
@@ -100,6 +111,10 @@ SH
 #                    list` fails, or exits 0 with output that is not JSON
 #   STUB_START_ERR   when set, `instance start` prints it on stderr and exits 1
 #   STUB_ASSIGN_ERR  when set, `instance assign` prints it on stderr and exits 1
+#   STUB_REFUSE      a setting that `instance config set` refuses, with STUB_REFUSE_ERR
+#   STUB_UPLOAD_ERR  when set, `instance save upload` prints it on stderr and exits 1
+#   STUB_SAVES       names `instance save list` reports beside the uploaded ones
+#   STUB_SAVES_FAIL  when set, `instance save list` fails
 #   STUB_HANG        when set, a call whose arguments contain it never answers
 #   STUB_INSTANCES_FAIL  when set, `instance list` fails
 #   STUB_EXTRA_INSTANCE  when set, a JSON object `instance list` reports as one more
@@ -186,6 +201,26 @@ case "$args" in
     done < "$CALL_LOG"
     printf '%s]\n' "$out"
     ;;
+  *"instance config set "*)
+    if [ -n "${STUB_REFUSE:-}" ] && [[ "$args" == *" $STUB_REFUSE "* ]]; then
+      printf '%s\n' "$STUB_REFUSE_ERR" >&2
+      exit 1
+    fi
+    echo "Command ran successfully"
+    ;;
+  *"instance save upload "*)
+    if [ -n "${STUB_UPLOAD_ERR:-}" ]; then
+      printf '%s\n' "$STUB_UPLOAD_ERR" >&2
+      exit 1
+    fi
+    file="${args##*instance save upload }"; file="${file%% --config*}"
+    basename "${file#* }" >> "$CALL_LOG.saves"
+    ;;
+  *"instance save list "*)
+    if [ -n "${STUB_SAVES_FAIL:-}" ]; then echo '{"error":"CommandError","message":"Session timed out"}'; exit 1; fi
+    { cat "$CALL_LOG.saves" 2>/dev/null || true; printf '%s\n' ${STUB_SAVES:-}; } | sed '/^$/d' \
+      | node -e 'const n=require("fs").readFileSync(0,"utf8").split("\n").filter(Boolean);console.log(JSON.stringify(n.map(name=>({instanceId:254111007,type:"file",name}))))'
+    ;;
   *"instance assign "*)
     if [ -n "${STUB_ASSIGN_ERR:-}" ]; then
       printf '%s\n' "$STUB_ASSIGN_ERR" >&2
@@ -211,7 +246,10 @@ esac
 exit 0
 SH
 
-chmod +x "$WORK/bin/gosu" "$WORK/bin/npx"
+# The pauses between two looks at a stand-in need not be real. Time limits still are.
+SLEEP=$(command -v sleep)
+printf '#!/bin/bash\nexec %s 0.1\n' "$SLEEP" > "$WORK/bin/sleep"
+chmod +x "$WORK/bin/gosu" "$WORK/bin/npx" "$WORK/bin/sleep"
 
 # A host token as provision-hosts.cjs writes it: only the payload's `host` claim matters here.
 fake_token() {
@@ -224,7 +262,7 @@ fake_token() {
 # and the exit status in $run_rc.
 run_seed() {
   : > "$1/calls.log"
-  rm -f "$1/calls.log.assigned" "$1/calls.log.started"
+  rm -rf "$1/calls.log.assigned" "$1/calls.log.started" "$1/calls.log.saves" "$1/state"
   run_seed_again "$@"
 }
 
@@ -237,14 +275,13 @@ run_seed_again() {
   # The outer limit turns a script that waits forever (a call that lost its own limit)
   # into a failed case instead of a test that never returns.
   timeout -k 5 300 env PATH="$WORK/bin:$PATH" CALL_LOG="$dir/calls.log" SEED_DATA_DIR="$dir/seed-data" \
-    TOKENS_DIR="$dir/tokens" "$@" bash "$SEED_SCRIPT" "$WORK/config-control.json" "$count" > "$dir/run.out" 2>&1
+    TOKENS_DIR="$dir/tokens" SEED_STATE_DIR="$dir/state" "$@" bash "$SEED_SCRIPT" "$WORK/config-control.json" "$count" > "$dir/run.out" 2>&1
   run_rc=$?
   set -e
 }
 
-# AutoInstance's instance.json has parseable fields, so config IS applied and the
-# ordering has something to violate. NoConfigInstance is single-line JSON, which the
-# script's line-based parser yields no fields from, and it stays stopped.
+# AutoInstance's instance.json has several fields, so the ordering has something to violate.
+# NoConfigInstance has none but instance.auto_start, and it stays stopped.
 mkdir -p "$WORK/seed-data/hosts/clusterio-host-1/AutoInstance"
 mkdir -p "$WORK/seed-data/hosts/clusterio-host-1/NoConfigInstance"
 cat > "$WORK/seed-data/hosts/clusterio-host-1/AutoInstance/instance.json" <<'JSON'
@@ -294,7 +331,7 @@ else
 fi
 
 assign_line=$(first_line "$CALL_LOG" "instance assign NoConfigInstance")
-late_config=$(last_line "$CALL_LOG" "instance config set NoConfigInstance")
+late_config=$(last_config "$CALL_LOG" NoConfigInstance)
 if [ -z "$assign_line" ]; then
   fail "NoConfigInstance was never assigned — harness did not exercise it"
 elif [ -n "$late_config" ] && [ "$late_config" -gt "$assign_line" ]; then
@@ -306,11 +343,11 @@ fi
 # Catch-all over every instance in the fixture, including ones added later or a
 # refactor that batches all assigns ahead of configuration.
 last_assign=$(last_line "$CALL_LOG" "instance assign ")
-last_any_config=$(last_line "$CALL_LOG" "instance config set ")
+last_any_config=$(last_config "$CALL_LOG" "")
 if [ -n "$last_any_config" ] && [ -n "$last_assign" ] && [ "$last_any_config" -gt "$last_assign" ]; then
   fail "some 'instance config set' (line $last_any_config) runs after the last assign (line $last_assign)"
 else
-  pass "no 'instance config set' anywhere after the last assign"
+  pass "no 'instance config set' but instance.auto_start anywhere after the last assign"
 fi
 
 if grep -qE "instance assign AutoInstance 1( |\$)" "$CALL_LOG"; then
@@ -335,7 +372,7 @@ done
 first_run_calls=$(wc -l < "$WORK/rerun.log")
 set +e
 env PATH="$WORK/bin:$PATH" CALL_LOG="$WORK/rerun.log" SEED_DATA_DIR="$WORK/seed-data" \
-  TOKENS_DIR="$WORK/tokens" STUB_HOSTS="$UPGRADED_HOSTS" \
+  TOKENS_DIR="$WORK/tokens" SEED_STATE_DIR="$WORK/state" STUB_HOSTS="$UPGRADED_HOSTS" \
   bash "$SEED_SCRIPT" "$WORK/config-control.json" 0 > "$WORK/rerun.out" 2>&1
 rerun_rc=$?
 set -e
@@ -515,16 +552,17 @@ if [ "$run_rc" -eq 1 ] && [ $((SECONDS - hang_started)) -lt 60 ] \
 else
   fail "a hung instance create was not stopped and reported (exit $run_rc, $((SECONDS - hang_started))s)"; dump_run "$D"
 fi
-# The stub's controller carried the create out, so the next run finds it without a host.
+# The stub's controller carried the create out, so the next run finds it without a host. It is
+# noted as begun by seeding, so that run finishes it.
 hung_calls=$(wc -l < "$D/calls.log")
 run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
 tail -n +"$((hung_calls + 1))" "$D/calls.log" > "$D/retry.log"
-if [ "$run_rc" -eq 1 ] && [ "$(grep -c "instance create HungInstance" "$D/calls.log")" -eq 1 ] \
-   && grep -qF "ERROR: instance 'HungInstance' exists but has no host." "$D/run.out" \
-   && ! grep -qE "instance (config set|assign|save upload|start) " "$D/retry.log"; then
-  pass "the next run creates no second instance and reports the one without a host (exit 1)"
+if [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance create HungInstance" "$D/calls.log")" -eq 1 ] \
+   && grep -qE "instance assign HungInstance 1( |\$)" "$D/retry.log" \
+   && grep -qF "instance save upload HungInstance" "$D/retry.log" && grep -qF "instance start HungInstance" "$D/retry.log"; then
+  pass "the next run creates no second instance and finishes the one it finds (exit 0)"
 else
-  fail "the run after an unanswered create did not report the instance without a host (exit $run_rc)"; dump_run "$D"
+  fail "the run after an unanswered create did not finish the instance (exit $run_rc)"; dump_run "$D"
 fi
 
 echo "=== Case 11: a save upload the controller never answers uses the transfer limit ==="
@@ -711,6 +749,202 @@ for late in garbage fail; do
     fail "$late host list at the check was not an ordinary failure (exit $run_rc)"; dump_run "$D"
   fi
 done
+
+
+# ---------------------------------------------------------------------------
+# Cases 23-32 — instance.json, and instances that a run did not finish
+# ---------------------------------------------------------------------------
+# config_of <dir> <instance>: the settings that were pushed, in order, without the time limit
+# and the --config argument around them.
+config_of() { sed -nE "s/^.*instance config set $2 (.*) --config .*$/\1/p" "$1/calls.log"; }
+# new_calls <dir> <calls before>: what the last run asked for.
+new_calls() { tail -n +"$(($2 + 1))" "$1/calls.log"; }
+count_calls() { wc -l < "$1/calls.log"; }
+
+echo "=== Case 23: every way to write the same JSON gives the same settings ==="
+SETTINGS='{"instance.id": 7, "_warning": "x", "instance.auto_start": true, "factorio.settings": {"name": "It'"'"'s \"mine\"", "game_password": "p w"}, "factorio.enable_whitelist": false, "factorio.game_port": null, "factorio.mod_pack_id": 3, "global_chat.load_plugin": true, "factorio.sync_adminlist": "enabled"}'
+WANTED='factorio.settings {"name":"It'"'"'s \"mine\"","game_password":"p w"}
+factorio.enable_whitelist false
+global_chat.load_plugin true
+factorio.sync_adminlist enabled
+instance.auto_start true'
+for form in one-line pretty two-per-line no-final-newline utf16; do
+  D="$WORK/case-json-$form"
+  fixture "$D" Json
+  FORM="$form" node -e '
+    const value = JSON.parse(process.argv[1]);
+    const text = {
+      "one-line": JSON.stringify(value) + "\n",
+      "pretty": JSON.stringify(value, null, "\t") + "\n",
+      "two-per-line": JSON.stringify(value).replaceAll(",\"factorio.", ",\n\"factorio.") + "\n",
+      "no-final-newline": JSON.stringify(value, null, 2),
+      "utf16": "\uFEFF" + JSON.stringify(value, null, 2),
+    }[process.env.FORM];
+    require("fs").writeFileSync(process.argv[2], text, process.env.FORM === "utf16" ? "utf16le" : "utf8");
+  ' "$SETTINGS" "$D/seed-data/hosts/clusterio-host-1/Json/instance.json"
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+  if [ "$run_rc" -eq 0 ] && [ "$(config_of "$D" Json)" = "$WANTED" ] && reasons=$(check_order "$D/calls.log" Json yes); then
+    pass "$form: exactly the settings of the file, with their values"
+  else
+    fail "$form: other settings than in the file (exit $run_rc)"; printf '%s\n' "${reasons:-}" >&2
+    diff <(printf '%s\n' "$WANTED") <(config_of "$D" Json) >&2 || true; dump_run "$D"
+  fi
+done
+
+echo "=== Case 24: an instance.json that can't be used creates nothing, and correcting it is enough ==="
+D="$WORK/case-bad-json"
+fixture "$D" Typo
+FILE="$D/seed-data/hosts/clusterio-host-1/Typo/instance.json"
+for content in '{"instance.auto_start": false,}' '["a list"]' '{"instance.auto_start": "false"}'; do
+  printf '%s\n' "$content" > "$FILE"
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+  if [ "$run_rc" -eq 1 ] && grep -qF "ERROR: $FILE can't be used, so instance 'Typo' is not seeded: " "$D/run.out" \
+     && ! grep -qE "instance (create|config set|assign|save upload|start) " "$D/calls.log"; then
+    pass "refused before anything is created: $content"
+  else
+    fail "not refused: $content (exit $run_rc)"; dump_run "$D"
+  fi
+done
+echo '{"instance.auto_start": false}' > "$FILE"
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && grep -qF "instance save upload Typo" "$D/calls.log" && ! grep -qF "instance start Typo" "$D/calls.log"; then
+  pass "the corrected file is seeded by the next run, and stays stopped as it says"
+else
+  fail "the corrected file was not seeded (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 25: a setting that Clusterio refuses holds the instance back until it is corrected ==="
+D="$WORK/case-refused-setting"
+fixture "$D" Private
+FILE="$D/seed-data/hosts/clusterio-host-1/Private/instance.json"
+echo '{"factorio.settings": {"game_password": "x"}, "factorio.game_port": "abc"}' > "$FILE"
+REFUSAL="[error] Error sending request: Expected type of factorio.game_port to be number, not string"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_REFUSE=factorio.game_port STUB_REFUSE_ERR="$REFUSAL"
+if [ "$run_rc" -eq 1 ] && grep -qF "ERROR: setting 'factorio.game_port' of 'Private' failed" "$D/run.out" && grep -qF "        $REFUSAL" "$D/run.out" \
+   && ! grep -qE "instance (assign|save upload|start) " "$D/calls.log"; then
+  pass "the reason is shown, and the instance gets no host and does not start (exit 1)"
+else
+  fail "a refused setting did not hold the instance back (exit $run_rc)"; dump_run "$D"
+fi
+echo '{"factorio.settings": {"game_password": "x"}, "factorio.game_port": 34100}' > "$FILE"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && [ "$(grep -c "instance create Private" "$D/calls.log")" -eq 1 ] \
+   && new_calls "$D" "$before" | grep -qF "instance config set Private factorio.game_port 34100" \
+   && new_calls "$D" "$before" | grep -qF "instance start Private"; then
+  pass "the next run applies the corrected settings to the same instance and starts it"
+else
+  fail "the next run did not continue with the instance (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 26: a setting of a plugin that is not there is a warning ==="
+D="$WORK/case-unknown-plugin"
+fixture "$D" OldName
+echo '{"inventory_sync.load_plugin": false, "factorio.enable_whitelist": true}' > "$D/seed-data/hosts/clusterio-host-1/OldName/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_REFUSE=inventory_sync.load_plugin \
+  STUB_REFUSE_ERR="[error] Error sending request: No field named 'inventory_sync.load_plugin'"
+if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: 'inventory_sync.load_plugin' in instance.json was not applied" "$D/run.out" \
+   && grep -qF "instance config set OldName factorio.enable_whitelist true" "$D/calls.log" && grep -qF "instance start OldName" "$D/calls.log"; then
+  pass "the other settings are applied and the instance starts (exit 0)"
+else
+  fail "a setting of a missing plugin stopped the instance (exit $run_rc)"; dump_run "$D"
+fi
+D="$WORK/case-unknown-core"
+fixture "$D" CoreTypo
+echo '{"factorio.setings": {"game_password": "x"}}' > "$D/seed-data/hosts/clusterio-host-1/CoreTypo/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_REFUSE=factorio.setings STUB_REFUSE_ERR="[error] Error sending request: No field named 'factorio.setings'"
+if [ "$run_rc" -eq 1 ] && ! grep -qF "instance assign CoreTypo" "$D/calls.log"; then
+  pass "a misspelled factorio.* setting is a failure, not a missing plugin"
+else
+  fail "a misspelled factorio.* setting was let through (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 27: a save that did not arrive is uploaded by the next run ==="
+D="$WORK/case-upload-retry"
+fixture "$D" World
+: > "$D/seed-data/hosts/clusterio-host-1/World/second.zip"
+echo '{"instance.auto_start": true}' > "$D/seed-data/hosts/clusterio-host-1/World/instance.json"
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="[error] Error uploading save: disk full"
+if [ "$run_rc" -eq 1 ] && grep -qF "        [error] Error uploading save: disk full" "$D/run.out" \
+   && ! grep -qF "instance start World" "$D/calls.log" && ! grep -qF "instance.auto_start" "$D/calls.log"; then
+  pass "not started, and its host will not start it either: instance.auto_start is not set (exit 1)"
+else
+  fail "an instance without its saves can start (exit $run_rc)"; dump_run "$D"
+fi
+# One of the two arrives by hand of the stub's controller, unnoted: the upload was cut off.
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES="second.zip"
+if [ "$run_rc" -eq 0 ] && ! new_calls "$D" "$before" | grep -qE "instance (create|assign) |instance save upload World .*second.zip" \
+   && [ "$(new_calls "$D" "$before" | grep -c "instance save upload World .*world.zip")" -eq 1 ] \
+   && new_calls "$D" "$before" | grep -qF "instance config set World instance.auto_start true" \
+   && new_calls "$D" "$before" | grep -qF "instance start World"; then
+  pass "the next run uploads only the missing save, then sets auto_start and starts it (exit 0)"
+else
+  fail "the next run did not finish the instance (exit $run_rc)"; dump_run "$D"
+fi
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 0 ] && grep -qF "Instance 'World' already exists — skipping" "$D/run.out" \
+   && ! new_calls "$D" "$before" | grep -qE "instance (create|config set|assign|save upload|start) "; then
+  pass "a finished instance is skipped from then on"
+else
+  fail "a finished instance was touched again (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 28: seeding never uploads over a world that somebody has played ==="
+# The newest save is the one an instance loads.
+for taken in other-save started; do
+  D="$WORK/case-taken-$taken"
+  fixture "$D" Played
+  run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="[error] Error uploading save: disk full"
+  extra=(STUB_SAVES=_autosave1.zip)
+  if [ "$taken" = started ]; then echo Played >> "$D/calls.log.started"; extra=(STUB_SAVES=); fi
+  before=$(count_calls "$D")
+  run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" "${extra[@]}"
+  if [ "$run_rc" -eq 0 ] && grep -qF "WARNING: 'Played' was started or got a save from somebody else since then." "$D/run.out" \
+     && ! new_calls "$D" "$before" | grep -qE "instance (create|config set|assign|save upload|start) "; then
+    pass "$taken: left as it is, with a warning"
+  else
+    fail "$taken: seeding touched an instance that is in use (exit $run_rc)"; dump_run "$D"
+  fi
+done
+D="$WORK/case-saves-unknown"
+fixture "$D" Unknown
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="[error] Error uploading save: disk full"
+before=$(count_calls "$D")
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_SAVES_FAIL=1
+if [ "$run_rc" -eq 1 ] && ! new_calls "$D" "$before" | grep -qE "instance (save upload|start) "; then
+  pass "without a list of its saves nothing is uploaded (exit 1)"
+else
+  fail "seeding uploaded without knowing which saves are there (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 29: an unfinished instance waits for its host like a new one ==="
+D="$WORK/case-unfinished-offline"
+fixture "$D" Half
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_UPLOAD_ERR="[error] Host is gone"
+run_seed_again "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS" STUB_OFFLINE=1
+if [ "$run_rc" -eq 75 ] && grep -qF "so seeding does not continue with instance 'Half' yet" "$D/run.out"; then
+  pass "exit 75, so the background run continues with it"
+else
+  fail "an unfinished instance on a host that is not connected is not a deferral (exit $run_rc)"; dump_run "$D"
+fi
+
+echo "=== Case 30: a folder is matched by the host's name, with or without a number ==="
+D="$WORK/case-own-name"
+fixture "$D" East factory-east
+run_seed "$D" 0 STUB_HOSTS='[{"name":"factory-east","id":555,"connected":true}]'
+if [ "$run_rc" -eq 0 ] && grep -qE "instance assign East 555( |\$)" "$D/calls.log"; then
+  pass "factory-east is seeded on the host of that name"
+else
+  fail "a host with a name of its own was not matched (exit $run_rc)"; dump_run "$D"
+fi
+run_seed "$D" 0 STUB_HOSTS="$UPGRADED_HOSTS"
+if [ "$run_rc" -eq 1 ] && grep -qF "ERROR: no registered host matches seed folder 'factory-east'" "$D/run.out"; then
+  pass "a folder without its host is a failure, so renaming it is enough for the next start"
+else
+  fail "a folder that matches no host was skipped as if it was seeded (exit $run_rc)"; dump_run "$D"
+fi
 
 echo
 if [ "$FAILURES" -gt 0 ]; then

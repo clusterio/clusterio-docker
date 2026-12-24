@@ -6,6 +6,7 @@
 //   resolve-host NAME [ID] [N]      host list      -> id of the host a seed folder names
 //   instance NAME FIELD             instance list  -> a field of the instance, "" if unset
 //   instances-before HOST_ID MS     instance list  -> running instances started before MS
+//   names                           save list      -> the names, one per line
 //   mod-pack-id NAME                mod-pack list  -> id of the pack with exactly that name
 //   export-asset KEY                mod-pack show  -> file name of that asset in the export manifest
 //   field KEY                       config list, or any object -> its value for KEY
@@ -33,6 +34,7 @@ const queries = {
     .filter(i => String(i.assignedHost) === hostId && ["running", "starting"].includes(i.status)
       && i.startedAtMs > 0 && i.startedAtMs < Number(ms))
     .map(i => i.name).join("\n"),
+  "names": entries => entries.map(entry => entry.name).join("\n"),
   "mod-pack-id": (packs, name) => packs.find(p => p.name === name)?.id,
   "export-asset": (pack, key) => pack.exportManifest?.assets?.[key],
   "field": (object, key) => Array.isArray(object) ? undefined : object[key] ?? undefined,

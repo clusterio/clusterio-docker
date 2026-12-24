@@ -305,7 +305,7 @@ individual native operations, not an atomic transaction.
 Mount a directory read-only at `/etc/clusterio/pre-start.d`, or COPY scripts there.
 Files ending in `.sh` run through Bash in C-locale filename order as `clusterio`.
 They run on every boot after native configuration/bootstrap and before server startup.
-Hooks are the final configuration authority. The readiness guard reads the effective ID
+Hooks are the final configuration authority. The connection check reads the effective ID
 and URL afterward. A nonzero hook exit stops startup.
 
 Scripts receive `CLUSTERIO_ROLE` and `CLUSTERIO_CONFIG_PATH`. Make them idempotent.
@@ -447,7 +447,7 @@ moving from a `2.0.0-alpha.27` image (details in `CHANGELOG.md`, 2026-10-14):
 - **`/clusterio/tokens/config-control.json` carries `ctl.*` keys** (`ctl.controller_url`,
   `ctl.controller_token`); the filename is unchanged. The controller rewrites an existing
   file's `control.*` keys in place on boot (same token). Readers that parse the JSON must use
-  the new keys; the host boot-race guard accepts either.
+  the new keys; the host's connection check accepts either.
 - **`/metrics` needs a token** for a user holding `core.controller.metrics` —
   `scripts/prometheus.yml` has the role/user/token recipe.
 - **External and packaged plugins must be 2.0 plugins** (ES modules, `.js` entrypoint names,

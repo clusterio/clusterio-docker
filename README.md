@@ -654,7 +654,7 @@ Mount a plugins directory into the containers:
 > also covers the new request error classes and renamed `lib` functions.
 
 > **Developing a plugin?** See the [Plugin Development guide](docs/plugin-development.md) —
-> dev loop, the require-cache and boot-race traps, log locations, and a worked example.
+> dev loop, the require-cache trap, log locations, and a worked example.
 
 ### The install contract (what the entrypoint does to your plugin)
 
@@ -671,25 +671,20 @@ start the entrypoint (`scripts/install-plugins.sh`):
    `@clusterio/lib` breaks Clusterio. Never ship or bake `@clusterio/*`
    inside a plugin's `node_modules`; keep those as peerDependencies and let the image's copy win.
 
-### Operational note: the instance/plugin boot race
+### When an instance runs without a plugin
 
-Instance plugins are only loaded if the plugin is present in the controller's WebSocket `hello`
-when the instance starts. If an instance **auto-starts before its host finishes the controller
-handshake** (e.g. right after `docker compose up -d` or a host container restart), instance
-plugins can be **silently skipped — no error, IPC just goes nowhere**.
+A host loads a plugin into an instance only if the controller has that plugin too. The
+controller sends its list of plugins when the host connects. A plugin that is missing from the
+list is skipped **without an error**, so "the instance runs" does not prove that the plugin does.
 
-**The host entrypoint guards this automatically**: once the controller reports the host
-connected, a background **boot-race guard** restarts any instance that started *before* the
-handshake (detected via `startedAtMs`), so its plugins register. Healthy boots are untouched.
-Look for `boot-race guard:` lines in the host's `docker logs`.
+Hosts start their auto-start instances after the list has arrived, so an instance needs no extra
+restart after `docker compose up -d` or a restart of its host. If a plugin is missing:
 
-The manual protocol below still applies to **standalone hosts** (no shared tokens volume — the
-guard needs `config-control.json` and skips without it), and remains sound belt-and-suspenders
-after any deploy:
-
-1. Wait for controller and host containers to be healthy.
-2. `clusterioctl instance stop <name>` then `instance start <name>`.
-3. **Verify a plugin behavior** (a plugin command or a data write), not just "the instance runs".
+1. Look for `Loaded plugin <name>` in `docker logs` of the host. Each start of an instance logs
+   one line for each plugin, with the instance's name.
+2. If the line is missing, check that the plugin is installed on the controller and that
+   `<name>.load_plugin` is not `false` for the instance.
+3. After adding the plugin to the controller, restart the controller, then the host.
 
 Also note: instance restarts re-patch save-embedded **Lua** modules, but a host that has already
 loaded a plugin's **Node** code keeps serving it from the require cache — after changing plugin

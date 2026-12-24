@@ -49,7 +49,7 @@ clusterio-docker/
 │   ├── prometheus.yml             # Optional Prometheus scrape config (token-gated /metrics)
 │   ├── regenerate-export-data.sh  # Controller: re-runs export-data for an instance; refuses headless hosts
 │   ├── stream-logs.sh             # Sourced by both entrypoints: mirrors on-disk logs to stdout ([cluster-log])
-│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the boot-race guard
+│   ├── ctl-config.cjs             # config-control.json: control.* → ctl.* migration; host-reachable copy for the host's connection check
 │   ├── check-plugin-resolution.cjs  # Used by verify-cli.cjs: shared @clusterio dependency resolution
 │   └── patches/disable-immutable-cache.js  # Controller: /static revalidation patch (CONTROLLER_STATIC_CACHE_MODE)
 ├── seed-data/                     # Example seed data (used by CI tests)
@@ -90,14 +90,18 @@ clusterio-docker/
 ```
 1. Create data dirs, fix permissions, remove stale lock files from an unclean stop
 2. Install external plugins (npm install if mounted); CLUSTERIO_NPM_PLUGINS set? → install-npm-plugins.cjs (any failure → exit 1)
-3. FIRST_RUN check: does config-controller.json exist on the data volume?
+3. FIRST_RUN check: does config-controller.json exist on the data volume? (It also counts as a
+   first run when the file exists without config-control.json and .seed-complete: a setup that an
+   image up to 2.1.2.r6 left unfinished. Its config is kept and completed.)
    ├── YES → Skip to step 4
    └── NO (first run):
-       a. Copy seed database files (users.json, roles.json)
-       b. `config create` (2.0: config files are created explicitly), then configure
-          controller (port, public URL, factorio credentials)
-       c. Bootstrap admin user (idempotent — checks if already in DB)
-       d. Generate config-control.json (API token; `ctl.*` keys) → shared tokens volume
+       a. INIT_CLUSTERIO_ADMIN not set → ERROR, exit 1, nothing written
+       b. Copy seed database files (users.json, roles.json); when completing an old setup, only missing ones
+       c. `config create` (2.0: config files are created explicitly), then configure
+          controller (port, public URL, factorio credentials), in config-controller.json.setup
+       d. Bootstrap admin user (idempotent — checks if already in DB)
+       e. Generate config-control.json (API token; `ctl.*` keys) → shared tokens volume
+       f. Rename to config-controller.json: a setup that stops before this is done again
 4. CLUSTERIO_LOG_RETENTION_DAYS set? → write controller.log_retention_days (every boot; invalid value → exit 1)
 5. Migrate a pre-2.0 config-control.json (control.* → ctl.* keys, in place, idempotent)
 6. Static-cache patch, pre-start hooks
@@ -151,7 +155,7 @@ clusterio-docker/
    ├── any other answer (a controller older than Clusterio 2.1 answers 404) → step 9
    └── check could not run → exit 1
    (SIGTERM during the client download in step 4 or during steps 6–8 → "Stopped before the host started", exit 143)
-9. Start the boot-race guard in background, start host (exec)
+9. Start the connection check in background (writes the health check's marker once the controller reports the host connected), start host (exec)
 ```
 
 ### Seeding Flow (`seed-instances.sh`)
@@ -178,7 +182,7 @@ clusterio-docker/
 ## Key Design Decisions
 
 ### First-Run Detection
-- **Controller**: Checks for `config-controller.json` on the data volume. If absent → `FIRST_RUN=true`.
+- **Controller**: Checks for `config-controller.json` on the data volume. If absent → `FIRST_RUN=true`. The file gets its name as the last step of the setup, so a setup that failed or was stopped is done again.
 - **Host**: Checks for `config-host.json`. If absent, waits up to 300 s for a token before configuring.
 - **Seed completion**: A `.seed-complete` marker file is written after successful API seeding (instances, mods). This allows interrupted first runs to be re-attempted on next startup.
 

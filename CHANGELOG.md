@@ -24,6 +24,21 @@ images and what they must do. State the Clusterio / Factorio versions when they 
     they can't be enabled, that is an `ERROR` and the next start tries again.
   - When the pack could not be made the default, the container stopped without a message and
     started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
+- **A first start of the controller that failed can be repeated.** Controller image. When
+  `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
+  later start failed with "no users loaded", also after the name was set. Now the setup is done
+  again until it is complete.
+  - A data volume that is stuck like this is repaired by the next start with
+    `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
+  - The repair does not touch files that are already in the controller's database.
+- **Hosts no longer restart instances that are running normally.** Host image. After a restart
+  of a host, its "boot-race guard" stopped and started auto-start instances again, which
+  disconnected players who had already joined. Clusterio starts those instances only after the
+  controller's plugin list has arrived, so the restart was not needed.
+  - The `boot-race guard:` lines in `docker logs` are gone. Tools that wait for them, or for
+    `/clusterio/data/boot-race-guard.log`, must stop doing so. `connection check: connected`
+    marks the moment from which the host can become healthy; what "healthy" means is unchanged.
+  - The first start removes the guard's old files from the host's data volume.
 
 ## 2026-12-23
 

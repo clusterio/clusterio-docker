@@ -220,6 +220,13 @@ try {
     await until(()=>/Generating control config/.test(logsOf(setup)),"last step of the first setup");
     docker("kill",setup);
     boot(killed);await complete(/First run detected/);
+    // A mistake in a seeded database file: correcting the file is enough.
+    const typo=volumesFor("typo"), seeds=join(directory,"first-setup-seeds"), users=join(seeds,"controller","database","users.json");
+    mkdirSync(join(seeds,"controller","database"),{recursive:true});
+    const withSeeds=["-e","INIT_CLUSTERIO_ADMIN=smoke","-v",seeds+":/clusterio/seed-data:ro"];
+    writeFileSync(users,"[,]");boot(typo,withSeeds);
+    assert.notEqual(await exitCodeOf(setup,"controller with a broken users.json"),0);
+    writeFileSync(users,"[]");boot(typo,withSeeds);await complete(/First run detected/);
     // What images up to 2.1.2.r6 left behind when the name was missing: a config file and no
     // users. A setting made there survives the repair.
     const stuck=volumesFor("stuck"), cli='/clusterio/node_modules/.bin/clusteriocontroller --log-level error --config /clusterio/data/config-controller.json config ';

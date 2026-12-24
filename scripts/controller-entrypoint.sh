@@ -48,10 +48,12 @@ install_npm_plugins
 #
 # Images up to 2.1.2.r6 wrote it first. There, a setup that failed left the config file but no
 # admin login, and the controller could never start. Such a volume has neither the admin login
-# (written by the setup) nor the seeding marker (written after the first good start).
+# (written by the setup) nor the seeding marker (written after the first good start). With users
+# and without a name for the admin there is nothing to repair with, but the controller can run.
 FIRST_RUN=false
 SETUP_CONFIG="$CONFIG_PATH.setup"
-if [ -f "$CONFIG_PATH" ] && [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ]; then
+if [ -f "$CONFIG_PATH" ] && [ ! -f "$CONTROL_CONFIG" ] && [ ! -f "$DATA_DIR/.seed-complete" ] \
+   && { [ -n "$INIT_CLUSTERIO_ADMIN" ] || [ ! -s "$DATA_DIR/database/users.json" ]; }; then
   echo "The first setup of this controller was not finished. Doing it again..."
   FIRST_RUN=true
 elif [ ! -f "$CONFIG_PATH" ]; then
@@ -70,8 +72,10 @@ if [ "$FIRST_RUN" = true ]; then
     cp -p "$CONFIG_PATH" "$SETUP_CONFIG"
   fi
 
-  # Seed database files from seed-data/controller/database/ BEFORE any config. A file that is
-  # already there stays: it can hold users of a cluster whose setup is only being completed.
+  # Seed database files from seed-data/controller/database/ BEFORE any config. With a config
+  # file, the controller may have run already, and then its database is newer than the seed.
+  # Without one the files there are from an attempt at this setup, so a corrected seed file
+  # has to replace them.
   if [ -d "$SEED_DATA_DIR/controller/database" ]; then
     echo "Seeding database files..."
     mkdir -p "$DATA_DIR/database"
@@ -79,7 +83,7 @@ if [ "$FIRST_RUN" = true ]; then
       if [ -f "$db_file" ]; then
         filename=$(basename "$db_file")
         # Skip example files
-        if [[ "$filename" != *.example.json ]] && [ ! -e "$DATA_DIR/database/$filename" ]; then
+        if [[ "$filename" != *.example.json ]] && { [ ! -f "$CONFIG_PATH" ] || [ ! -e "$DATA_DIR/database/$filename" ]; }; then
           echo "  Copying: $filename"
           cp "$db_file" "$DATA_DIR/database/$filename.tmp"
           mv "$DATA_DIR/database/$filename.tmp" "$DATA_DIR/database/$filename"

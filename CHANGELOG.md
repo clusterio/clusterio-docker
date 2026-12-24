@@ -19,8 +19,7 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   again until it is complete.
   - A data volume that is stuck like this is repaired by the next start with
     `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
-  - Files in `seed-data/controller/database` no longer replace files that are already in the
-    controller's database.
+  - The repair does not touch files that are already in the controller's database.
 
 ## 2026-12-23
 

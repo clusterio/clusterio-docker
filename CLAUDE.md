@@ -95,7 +95,7 @@ clusterio-docker/
    ├── YES → Skip to step 4
    └── NO (first run):
        a. INIT_CLUSTERIO_ADMIN not set → ERROR, exit 1, nothing written
-       b. Copy seed database files (users.json, roles.json) that are not there yet
+       b. Copy seed database files (users.json, roles.json); when completing an old setup, only missing ones
        c. `config create` (2.0: config files are created explicitly), then configure
           controller (port, public URL, factorio credentials), in config-controller.json.setup
        d. Bootstrap admin user (idempotent — checks if already in DB)

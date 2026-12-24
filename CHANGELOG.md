@@ -11,6 +11,12 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-24
+
+- **The controller image can unpack game archives.** It now contains `xz`, which `tar` needs for
+  the `.tar.xz` files of factorio.com. A controller plugin that downloads the game, such as
+  Clusterio Asset Library, could not unpack them. The host image already had it. Nothing to do.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

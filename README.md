@@ -242,7 +242,7 @@ docker run -d -p 34100-34199:34100-34199/udp \
 | `HOST_COUNT` | `0` (standalone) / `2` (compose) | Number of hosts (`clusterio-host-1..N`) the controller issues a token for, checked on every start; seeding waits for that many hosts |
 | `HOST_WAIT_SECONDS` | `75` | Seconds first-run seeding waits for `HOST_COUNT` hosts to connect. A host still not connected then gets its instances from the background retry below |
 | `SEED_RETRY_WAIT_SECONDS` | `1800` | When the only seeding failures are instances whose host is not connected, seeding runs once more in the background, waits up to this many seconds for `HOST_COUNT` hosts and seeds them, then writes `.seed-complete` if nothing failed. `0` turns it off; a value that is not a whole number logs an `ERROR` and turns it off. The wait is for all `HOST_COUNT` hosts, so one host that never connects delays the other late hosts until it runs out. See [Seed Data](docs/seed-data.md#instance-seeding-hosts) |
-| `DEFAULT_MOD_PACK` | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Default mod pack for new instances (first run only). Created automatically if not found. |
+| `DEFAULT_MOD_PACK` | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Created if missing and made the default until [initial seeding completes](#changing-default_mod_pack-after-first-run). Also selects the pack for seed mods on every start. |
 | `DEFAULT_FACTORIO_VERSION` | `2.1` | Factorio version used when creating a new mod pack (only applies when `DEFAULT_MOD_PACK` doesn't match an existing pack) |
 | `FACTORIO_USERNAME` | *(unset)* | Factorio account username (for mod portal & multiplayer). [First start only](#settings-that-count-only-on-the-first-start) |
 | `FACTORIO_TOKEN` | *(unset)* | Factorio account token from [factorio.com/profile](https://factorio.com/profile). [First start only](#settings-that-count-only-on-the-first-start) |
@@ -264,7 +264,6 @@ later has no effect, or for the port a harmful one. To change them on an existin
 | `INIT_CLUSTERIO_ADMIN` | Manage users in the web interface |
 | `CONTROLLER_PUBLIC_ADDRESS` | `ctl controller config set controller.public_url https://clusterio.example.com/` |
 | `FACTORIO_USERNAME`, `FACTORIO_TOKEN` (controller) | `ctl controller config set controller.factorio_username <name>` and `… controller.factorio_token <token>` |
-| `DEFAULT_MOD_PACK` | See [Changing DEFAULT_MOD_PACK after first run](#changing-default_mod_pack-after-first-run) |
 | `CONTROLLER_HTTP_PORT` | Leave it. The controller keeps listening on the old port, while the published port and the health check follow the variable. To reach the web interface under another port, change only the left side of the port mapping, for example `"9000:8080"` |
 
 ### Host
@@ -847,10 +846,14 @@ instance is created without an explicit setting.
 
 ### Changing DEFAULT_MOD_PACK after first run
 
-`DEFAULT_MOD_PACK` is made the default pack **on first run only**. Changing the variable later
-changes no game and no default; it only decides which existing pack the mods in `seed-data/mods/`
-are added to on each start. (`down -v` to force a re-seed destroys cluster data.) Instead, reassign
-the pack live:
+The controller creates the named pack if missing and makes it the default **until initial
+seeding completes**. If setup was interrupted or a host was missing, the next start retries
+seeding. Changing `DEFAULT_MOD_PACK` before that retry can change the cluster default.
+
+Once `/clusterio/data/.seed-complete` exists, changing the variable leaves the default and
+instance assignments alone. It still selects which existing pack receives mods from
+`seed-data/mods/` on each start. To switch an instance to another pack, run the command below.
+Avoid `docker compose down -v` because it deletes cluster data.
 
 ```bash
 docker exec clusterio-controller npx clusterioctl \

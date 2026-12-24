@@ -13,6 +13,15 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **Restored logs and caches.** Both images check write access as Clusterio before
+  startup and repair common root-owned restores without taking over unrelated
+  subdirectories. If a mount is read-only or another
+  user owns an inaccessible file, startup names the affected directory.
+  [Check storage permissions](docs/consumer-integration.md#restored-file-ownership)
+  before retrying. Existing writable volumes need no changes.
+
+## 2026-12-24
+
 - **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to
   `:latest` and new games can follow experimental Factorio releases. Set
   `CLUSTERIO_IMAGE_TAG=stable` to follow published releases, or pin `2.1.2.r7` for

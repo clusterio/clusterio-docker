@@ -14,7 +14,13 @@ SH
 cat > "$WORK/bin/npx" <<'SH'
 #!/bin/bash
 node - "$@" <<'JS'
-require("node:fs").appendFileSync(process.env.CALL_LOG, JSON.stringify(process.argv.slice(2)) + "\n");
+const args = process.argv.slice(2);
+require("node:fs").appendFileSync(process.env.CALL_LOG, JSON.stringify(args) + "\n");
+// STUB_FAIL: a call with an argument that ends in one of these fails like clusterioctl does.
+if ((process.env.STUB_FAIL || "").split(" ").filter(Boolean).some(end => args.some(arg => arg.endsWith(end)))) {
+  console.error("[error] Error running command: " + process.env.STUB_ERR);
+  process.exit(1);
+}
 JS
 SH
 chmod +x "$WORK/bin/gosu" "$WORK/bin/npx"
@@ -44,11 +50,36 @@ JS
 done
 
 : > "$CALL_LOG"
-bash "$WORK/seeder.sh" "$WORK/control.json" ""
+bash "$WORK/seeder.sh" "$WORK/control.json" "" > "$WORK/out" 2>&1
 node - <<'JS'
 const assert = require("node:assert/strict");
 const calls = require("node:fs").readFileSync(process.env.CALL_LOG, "utf8").trim().split("\n").map(JSON.parse);
 assert.equal(calls.filter(args => args.includes("upload")).length, 11);
 assert.equal(calls.filter(args => args.includes("edit")).length, 0);
 JS
-echo "PASS uploads without a default mod pack"
+grep -qF "WARNING: uploaded, but added to no mod pack" "$WORK/out"
+echo "PASS without a default mod pack the mods are uploaded, and the log says that no pack got them"
+
+# One zip of `forward` and the only one of `only` are refused. An instance needs every mod of
+# its pack, so neither goes in; the older `forward` that did arrive does not take its place.
+: > "$CALL_LOG"
+STUB_FAIL="forward_1.3.0.zip only_1.2.3.zip" STUB_ERR="Unable to find info.json" \
+  bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1
+node - <<'JS'
+const assert = require("node:assert/strict");
+const calls = require("node:fs").readFileSync(process.env.CALL_LOG, "utf8").trim().split("\n").map(JSON.parse);
+assert.equal(calls.filter(args => args.includes("upload")).length, 11, "a refused upload stopped the others");
+const args = calls.find(args => args.includes("edit"));
+assert.deepEqual(args.slice(args.indexOf("--add-mods") + 1, args.indexOf("--config")).sort(),
+  ["Same:1.0.0", "major:10.0.0", "ore_tools:1.10.0", "patch:0.1.10", "same:2.0.0"]);
+JS
+grep -qF "ERROR: could not upload forward_1.3.0.zip: [error] Error running command: Unable to find info.json" "$WORK/out"
+grep -qF "2 mod(s) were not uploaded" "$WORK/out"
+if grep -qF "Mod seeding complete." "$WORK/out"; then echo "FAIL: seeding with refused mods is called complete"; exit 1; fi
+echo "PASS a mod whose upload failed stays out of the mod pack, the others go in, and the log has the reason"
+
+: > "$CALL_LOG"
+STUB_FAIL="--add-mods" STUB_ERR="Permission denied" bash "$WORK/seeder.sh" "$WORK/control.json" 42 > "$WORK/out" 2>&1
+grep -qF "ERROR: could not add mods to mod pack 42: [error] Error running command: Permission denied" "$WORK/out"
+if grep -qF "Mods added" "$WORK/out"; then echo "FAIL: a refused change is reported as made"; exit 1; fi
+echo "PASS a mod pack that can't be changed is reported with the reason"

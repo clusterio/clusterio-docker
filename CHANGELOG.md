@@ -11,6 +11,16 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-24
+
+- **A seed mod that can't be uploaded no longer keeps instances from starting.** Controller
+  image. It was added to the default mod pack all the same, on every start, and an instance
+  starts only if the controller has every mod of its pack. It now stays out until its upload
+  works. An entry that is in your mod pack already stays there: remove it in the web UI.
+- **The log says why a mod was not uploaded or not added.** It said "may already exist" and "may
+  already be added", which are never the reason. Seed mods that were added to no mod pack,
+  because `DEFAULT_MOD_PACK` was not found, are reported too.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

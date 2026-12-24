@@ -103,8 +103,8 @@ seed-data/
 
 **How it works:**
 
-1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (an upload that fails, for example of a mod the controller already has, is logged as a WARNING and seeding continues)
-2. Uploaded mods are automatically **added to the default mod pack** (`DEFAULT_MOD_PACK` env var, e.g., "Space Age 2.1"). The `--add-mods` command is idempotent — already-added mods are unchanged
+1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (a mod the controller already has is replaced; an upload that fails is logged as an `ERROR` with the reason, and the others continue)
+2. Uploaded mods are automatically **added to the default mod pack** (`DEFAULT_MOD_PACK` env var, e.g., "Space Age 2.1"). A mod with a zip that could not be uploaded is left out, because an instance starts only if the controller has every mod of its pack; an entry that is already in the pack stays as it is
 3. **Hosts** pre-cache mods locally from the same seed-data mount on every startup — no network download needed
 4. **Instances** automatically get symlinks to the host's cached mods when they start
 

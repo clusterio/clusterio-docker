@@ -188,8 +188,8 @@ clusterio-docker/
 | Admin ctl config (`config-control.json`) | ✅ | Inside `FIRST_RUN` block only |
 | Host token issue | ✅ | Every start; a token the controller accepts is kept; a registered host name is never paired again |
 | Instance creation | ✅ | Exact-name lookup in `instance list --output json` before `instance create`; created only for a connected host |
-| Mod upload | ⚠️ Partial | Errors swallowed; controller may reject duplicates |
-| Mod pack membership | ✅ | `--add-mods` is idempotent; already-added mods are unchanged |
+| Mod upload | ✅ | Uploaded again on every start; Clusterio replaces the file. A failed upload is an ERROR with the reason |
+| Mod pack membership | ✅ | `--add-mods` sets the version of a mod that is already in the pack; a mod with a failed upload is left out |
 | API seeding block | ✅ | `.seed-complete` marker file |
 | Host configuration | ✅ | Saved name + id from the token in use + explicit overrides + native batch readback |
 

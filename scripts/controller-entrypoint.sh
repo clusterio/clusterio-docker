@@ -312,7 +312,7 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     echo "WARNING: instance seeding reported failures — NOT writing $SEED_MARKER, so the next start will retry. Review the ERROR and WARNING lines above." >&2
   fi
 else
-  # Not first run — upload any new mods added since last run (existing mods are skipped)
+  # Not first run — upload the seed mods again, which picks up any added since the last run
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
 fi
 

@@ -338,7 +338,7 @@ try {
     mkdirSync(join(seeds,"hosts","clusterio-host-1","Seeded"),{recursive:true});
     writeFileSync(join(seeds,"hosts","clusterio-host-1","Seeded","instance.json"),'{\n\t"instance.auto_start": false\n}\n');
     for(const suffix of ["data","tokens","host-data"]) {docker("volume","create","--label",label+"="+run,name+"-"+suffix);volumes.push(name+"-"+suffix);}
-    create(name,report.images.controller,["--network-alias","seeded-controller","-e","INIT_CLUSTERIO_ADMIN=smoke","-e","HOST_COUNT=1","-e","EXPORT_HOST=0",
+    create(name,report.images.controller,["--network-alias","seeded-controller","-e","INIT_CLUSTERIO_ADMIN=smoke","-e","HOST_COUNT=1","-e","EXPORT_HOST=0","-e","HOST_WAIT_SECONDS=300",
       "-v",seeds+":/clusterio/seed-data:ro","-v",name+"-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens"]);
     docker("start",name);await health(name);
     assert.doesNotMatch(logsOf(name),/connected after waiting/,"the controller became healthy only after it had given up on its host");

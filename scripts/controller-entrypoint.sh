@@ -27,8 +27,8 @@ if compgen -G "$DATA_DIR/*.lock" > /dev/null 2>&1; then
   rm -f "$DATA_DIR"/*.lock
 fi
 
-# Honest readiness: the healthcheck requires this marker, written only when the
-# entrypoint reaches steady state (after the first seeding pass) — clear any stale copy first.
+# Honest readiness: the healthcheck requires this marker, written once hosts can use the
+# controller (mark_ready below) — clear any stale copy first.
 rm -f "$DATA_DIR/.seed-healthy"
 
 # Mirror Clusterio's on-disk cluster log to stdout (CLUSTERIO_LOG_TO_STDOUT).
@@ -208,6 +208,11 @@ fi
 SEED_MARKER="$DATA_DIR/.seed-complete"
 mark_seeded() { touch "$SEED_MARKER"; chown clusterio:clusterio "$SEED_MARKER"; echo "Seeding complete."; }
 
+# Healthy means: configured, host tokens issued, default mod pack and seed mods in place. It
+# does not wait for the seeded instances. They need connected hosts, and a compose file that
+# starts its hosts once the controller is healthy would have both sides wait for each other.
+mark_ready() { touch "$DATA_DIR/.seed-healthy"; echo "Controller is ready for its hosts — its healthcheck can now pass"; }
+
 # Time limit, in seconds, for the clusterioctl calls below: clusterioctl has no client-side
 # timeout and waits forever on a controller that does not answer (see seed-instances.sh).
 # The mod pack lookup gets the same limit as the changes: without its answer the pack is
@@ -274,6 +279,7 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
 
   # Seed mods before instances (instances may need them to start)
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+  mark_ready
 
   # Seed instances from seed-data/hosts/. A non-zero exit means at least one
   # instance failed; the script has already logged which and why.
@@ -289,7 +295,7 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     mark_seeded
   elif [ "$SEED_RC" -eq 75 ] && [ "$((10#$SEED_RETRY_WAIT_SECONDS))" -gt 0 ]; then
     # Exit 75: the only failures are instances whose host is not connected. A second pass in
-    # the background waits for the hosts; it does not delay readiness, and the trap stops it.
+    # the background waits for the hosts, and the trap stops it.
     echo "Seeding continues in the background: waiting up to $((10#$SEED_RETRY_WAIT_SECONDS))s for the hosts that are not connected yet."
     (
       HOST_WAIT_SECONDS=$((10#$SEED_RETRY_WAIT_SECONDS)) HOST_POLL_SECONDS=10 /scripts/seed-instances.sh "$CONTROL_CONFIG" "$HOST_COUNT" &
@@ -302,7 +308,7 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
     ) &
     SEED_RETRY_PID=$!
   else
-    # Deliberately NOT fatal, and deliberately still "healthy" below. Aborting
+    # Deliberately NOT fatal, and deliberately still "healthy". Aborting
     # here would exit the entrypoint and restart-loop the container on a
     # permanently bad instance.json, and marking the controller unhealthy would
     # block hosts (they gate on controller health) — turning a partial seeding
@@ -314,12 +320,8 @@ if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
 else
   # Not first run — upload any new mods added since last run (existing mods are skipped)
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+  mark_ready
 fi
-
-# Honest readiness: everything above (config, bootstrap, the first seeding pass) has ended —
-# only now does the healthcheck's marker requirement pass.
-touch "$DATA_DIR/.seed-healthy"
-echo "Entrypoint steady state reached — controller healthcheck can now pass"
 
 # Keep controller running
 wait $CONTROLLER_PID

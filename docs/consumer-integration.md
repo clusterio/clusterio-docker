@@ -67,7 +67,7 @@ services:
     hostname: clusterio-host-1              # MUST follow clusterio-host-N pattern
     depends_on:
       clusterio-controller:
-        condition: service_healthy
+        condition: service_healthy          # Ready for hosts; its seeded instances follow once they connect
     volumes:
       - host-1-data:/clusterio/data
       - shared-tokens:/clusterio/tokens:ro
@@ -91,6 +91,17 @@ volumes:
   factorio-client:
     external: true    # Survives `docker compose down -v`
 ```
+
+### What "healthy" means
+
+| Container | Healthy when |
+|---|---|
+| Controller | It answers, and host tokens, the default mod pack and the seed mods are in place. It does **not** mean that the seeded instances exist: they are created after their hosts have connected. `Seeding complete.` in its log and `/clusterio/data/.seed-complete` mark that |
+| Controller in this repository's `docker-compose.yml` | It answers. That file has a `healthcheck` of its own, so that hosts do not wait for the mod uploads |
+| Host | The controller has reported it as connected since the container started. Without the shared tokens volume: its process runs |
+
+A healthy host does not mean that its instances run. Ask for one with
+`clusterioctl instance list`.
 
 ## Automatic Asset Export (export-data)
 

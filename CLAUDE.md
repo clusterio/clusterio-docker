@@ -107,17 +107,18 @@ clusterio-docker/
    └── otherwise → POST /api/host-pairing (admin token) → write clusterio-host-N.token (0600)
    A failure is logged as ERROR and does not stop the controller.
 9. SEED check: FIRST_RUN=true OR .seed-complete marker missing?
-   ├── NO → seed-mods.sh only (new mods), skip to step 10
+   ├── NO → seed-mods.sh only (new mods), write .seed-healthy, skip to step 10
    └── YES:
        a. Set default mod pack
        b. seed-mods.sh: upload .zip mods to controller
+          then write .seed-healthy: hosts can use the controller, and the instances need the hosts
        c. seed-instances.sh: create instances, assign to hosts, upload saves, start
        d. Exit 0 → write .seed-complete marker to data volume
           Exit 75 (every failure is a host not connected) and SEED_RETRY_WAIT_SECONDS > 0 (default 1800)
           → seed-instances.sh again in the background (HOST_WAIT_SECONDS=that value, polls 10 s apart);
           its exit 0 writes .seed-complete; SIGTERM stops it. Not a whole number → ERROR, no retry
           Any other exit → WARNING, no marker; the next start retries
-10. Write .seed-healthy, wait on controller process (keep container alive)
+10. Wait on controller process (keep container alive)
 ```
 
 #### Host (`host-entrypoint.sh`)

@@ -496,7 +496,8 @@ jobs:
 
       - name: Wait for controller health
         run: |
-          # Healthy now means seeding-complete too (#20) — allow the full first-run window
+          # Healthy means that the controller answers (the compose file's own check). Seeding
+          # goes on after that and has a step of its own below.
           timeout 240 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-controller | grep -q healthy; do sleep 5; done'
 
       - name: Wait for hosts to be running

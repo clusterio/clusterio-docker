@@ -73,6 +73,10 @@ jobs:
       - name: Seed mods — highest numeric version per name
         run: bash tests/seed-mod-versions.test.sh
 
+      # Stubbed, no Docker. The integration suite only sees a pack that exists already.
+      - name: Default mod pack — created only when there is none
+        run: bash tests/default-mod-pack.test.sh
+
       # Stubbed, no Docker. The integration suite only reaches the headless branch
       # of the guard; the client-host and fail-closed branches are covered here.
       - name: Export regeneration — headless hosts are refused

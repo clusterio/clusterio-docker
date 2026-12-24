@@ -16,7 +16,7 @@ for(let i=0;i<flags.length;i++) {
     options[key.slice(2)]=flags[++i];
   } else throw Error("Unknown option "+key);
 }
-const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","npm-plugins","upgrade","cluster-upgrade"];
+const cases=["lifecycle","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","failures","default-mod-pack","npm-plugins","upgrade","cluster-upgrade"];
 assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
 assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -346,6 +346,30 @@ try {
     assert.notEqual(await exitCodeOf(dead,"controller that cannot start"),0);
     assert.match(logsOf(dead),/ERROR: the controller stopped before it answered HTTP/);
     remove(dead);
+  });
+  await scenario("default-mod-pack",async()=>{
+    // A default mod pack that can't be created leaves the setup open: correcting the value and
+    // recreating the controller is enough. "Own Pack" exists in no Clusterio release.
+    const name=run+"-mod-pack";
+    for(const suffix of ["data","tokens"]) {docker("volume","create","--label",label+"="+run,name+"-"+suffix);volumes.push(name+"-"+suffix);}
+    const boot=async version=>{
+      if(containers.includes(name)) {docker("stop","-t","60",name);remove(name);}
+      create(name,report.images.controller,["-e","INIT_CLUSTERIO_ADMIN=smoke","-e","DEFAULT_MOD_PACK=Own Pack","-e","DEFAULT_FACTORIO_VERSION="+version,
+        "-v",name+"-data:/clusterio/data","-v",name+"-tokens:/clusterio/tokens"]);
+      docker("start",name);await health(name);
+    };
+    const packs=()=>JSON.parse(controlOn(name,"mod-pack","list","--output","json")).filter(pack=>pack.name==="Own Pack");
+    const seeded=()=>docker("exec",name,"sh","-c","[ -e /clusterio/data/.seed-complete ] && echo yes || echo no");
+    await boot("v2.1");
+    assert.match(logsOf(name),/ERROR: could not create mod pack 'Own Pack' for Factorio 'v2\.1'.*must match the format/);
+    assert.equal(packs().length,0);assert.equal(seeded(),"no","a setup without its mod pack was marked as complete");
+    await boot("2.1");
+    assert.equal(packs().length,1,"the corrected value did not create the mod pack");
+    assert.equal(JSON.parse(controlOn(name,"controller","config","list","--output","json"))["controller.default_mod_pack_id"],packs()[0].id);
+    assert.equal(seeded(),"yes");
+    await boot("2.1");
+    assert.equal(packs().length,1,"a later start created a second mod pack");
+    remove(name);
   });
   // CLUSTERIO_NPM_PLUGINS, from a registry this run owns (tests/npm-registry.cjs serving
   // tests/npm-fixture). Release images only: a custom build refuses it.

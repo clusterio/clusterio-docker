@@ -208,70 +208,26 @@ fi
 SEED_MARKER="$DATA_DIR/.seed-complete"
 mark_seeded() { touch "$SEED_MARKER"; chown clusterio:clusterio "$SEED_MARKER"; echo "Seeding complete."; }
 
-# Time limit, in seconds, for the clusterioctl calls below: clusterioctl has no client-side
-# timeout and waits forever on a controller that does not answer (see seed-instances.sh).
-# The mod pack lookup gets the same limit as the changes: without its answer the pack is
-# created, and the controller accepts a second pack of the same name.
-CTL_ACTION_TIMEOUT="${CTL_ACTION_TIMEOUT:-60}"
+NEEDS_SEEDING=false
+if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then NEEDS_SEEDING=true; fi
 
-# Resolve default mod pack ID (used by both first-run seeding and ongoing mod uploads)
+# Default mod pack (used by both first-run seeding and ongoing mod uploads). It is created
+# only while the cluster is being set up.
 DEFAULT_MOD_PACK="${DEFAULT_MOD_PACK:-Base Game 2.1}"
 DEFAULT_FACTORIO_VERSION="${DEFAULT_FACTORIO_VERSION:-2.1}"
-MOD_PACK_ID=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack list --output json \
-  --config "$CONTROL_CONFIG" 2>/dev/null \
-  | node /scripts/ctl-json.cjs mod-pack-id "$DEFAULT_MOD_PACK" 2>/dev/null || true)
-
-# If the requested mod pack doesn't exist, create it — but only during the
-# seeding window (first run, or seeding not yet complete). This prevents a
-# transient `mod-pack list` failure on a later boot (which leaves MOD_PACK_ID
-# empty) from creating a duplicate pack.
-if [ -z "$MOD_PACK_ID" ] && { [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; }; then
-  echo "Mod pack '$DEFAULT_MOD_PACK' not found — creating it (Factorio $DEFAULT_FACTORIO_VERSION)..."
-  # Answers {"id":…,"name":…}. A failure must not stop the controller (set -e): the
-  # warning below and the one at "Setting default mod pack" report it.
-  MOD_PACK_ID=$(timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack create \
-    "$DEFAULT_MOD_PACK" "$DEFAULT_FACTORIO_VERSION" --output json \
-    --config "$CONTROL_CONFIG" 2>/dev/null \
-    | node /scripts/ctl-json.cjs field id 2>/dev/null || true)
-  if [ -n "$MOD_PACK_ID" ]; then
-    echo "  Created mod pack '$DEFAULT_MOD_PACK' (ID: $MOD_PACK_ID)"
-  else
-    echo "  WARNING: Failed to create mod pack '$DEFAULT_MOD_PACK'"
-  fi
-
-  # Enable DLC mods if the pack name contains "Space Age" (Clusterio creates
-  # builtin DLC mods as disabled by default — this enables them explicitly).
-  # recycler is included because space-age + quality hard-depend on it in
-  # Factorio 2.1.x; without it the save fails to load and every consumer ends
-  # up patching this list downstream.
-  if [ -n "$MOD_PACK_ID" ] && echo "$DEFAULT_MOD_PACK" | grep -qi "space.age"; then
-    echo "  Enabling DLC mods (space-age, elevated-rails, quality, recycler)..."
-    # Non-fatal but loud: under `set -e` a failing enable (e.g. an older core
-    # without the `recycler` builtin) would otherwise crash-loop the whole
-    # controller. A pack missing a DLC mod is recoverable; a dead controller
-    # is not. (Found the hard way: an alpha.25-era custom build did exactly
-    # this and the container restart-looped until compose gave up.)
-    timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error mod-pack edit "$MOD_PACK_ID" \
-      --enable-mods space-age elevated-rails quality recycler \
-      --config "$CONTROL_CONFIG" >/dev/null 2>&1 \
-      || echo "  WARNING: enabling DLC mods failed (core too old for one of them?) — pack '$DEFAULT_MOD_PACK' may need manual mod-pack edit" >&2
-  fi
+source /scripts/default-mod-pack.sh
+MOD_PACK_READY=true
+resolve_default_mod_pack "$NEEDS_SEEDING" || MOD_PACK_READY=false
+if [ "$NEEDS_SEEDING" = true ] && [ "$MOD_PACK_READY" = true ]; then
+  set_default_mod_pack || MOD_PACK_READY=false
 fi
 
-if [ "$FIRST_RUN" = true ] || [ ! -f "$SEED_MARKER" ]; then
-  # Set default mod pack (required for instances to start)
-  echo "Setting default mod pack: $DEFAULT_MOD_PACK"
-  if [ -n "$MOD_PACK_ID" ]; then
-    # A failure here stops the entrypoint (set -e), and so does running into the time
-    # limit: the seeding below depends on it, and the next start tries again.
-    timeout -k 5 "$CTL_ACTION_TIMEOUT" gosu clusterio npx clusterioctl --log-level error controller config set \
-      controller.default_mod_pack_id "$MOD_PACK_ID" \
-      --config "$CONTROL_CONFIG" >/dev/null 2>&1
-    echo "  Default mod pack set (ID: $MOD_PACK_ID)"
-  else
-    echo "  WARNING: Mod pack '$DEFAULT_MOD_PACK' not found — set manually in Web UI"
-  fi
-
+if [ "$NEEDS_SEEDING" = true ] && [ "$MOD_PACK_READY" != true ]; then
+  # The controller stays up, so that the cluster can be used and repaired. Instances wait:
+  # they would run with another mod pack, and a later start would not touch them again.
+  echo "ERROR: the default mod pack is not ready (reason above), so no instances are created in this start and $SEED_MARKER is not written. Correct the reason and recreate the controller (docker compose up -d), or restart it: seeding then runs again." >&2
+  /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
+elif [ "$NEEDS_SEEDING" = true ]; then
   # Seed mods before instances (instances may need them to start)
   /scripts/seed-mods.sh "$CONTROL_CONFIG" "$MOD_PACK_ID"
 

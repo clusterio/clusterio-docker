@@ -11,6 +11,18 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-24
+
+- **A default mod pack that can't be created or set no longer leaves a half set up cluster.**
+  Controller image, only while a cluster is being set up.
+  - A second mod pack of the same name was created when the controller did not answer the
+    question whether there is one. A pack is now created only when it says that there is none.
+  - A wrong `DEFAULT_FACTORIO_VERSION` was reported without the reason, and the setup was marked
+    as complete, so correcting the value did nothing. The log now has Clusterio's reason, no
+    instances are created, and the next start tries again.
+  - When the pack could not be made the default, the container stopped without a message and
+    started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

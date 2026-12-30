@@ -47,6 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     python3 \
     gosu \
+    xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # Create clusterio user and directory

@@ -13,6 +13,12 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-24
 
+- **The controller image can unpack game archives.** It now contains `xz`, which `tar` needs for
+  the `.tar.xz` files of factorio.com. A controller plugin that downloads the game, such as
+  Clusterio Asset Library, could not unpack them. The host image already had it. Nothing to do.
+
+## 2026-12-24
+
 - **Restored logs and caches.** Both images check write access as Clusterio before
   startup and repair common root-owned restores without taking over unrelated
   subdirectories. If a mount is read-only or another

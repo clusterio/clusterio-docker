@@ -24,6 +24,38 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   no longer publish. Configure required reviewers on both approval environments
   before using this workflow. An image promotion error stops the run immediately.
 
+## 2026-12-30
+
+- **Faster local plugin development (opt-in).** Set `CLUSTERIO_CAN_RESTART=true` to pass
+  `--can-restart` to the controller and host so Clusterio's built-in restart commands work
+  inside Docker. Set `EXTERNAL_PLUGINS_INSTALL_MODE=auto` (or `skip` for pre-built `:ro`
+  bind mounts) to avoid repeating `npm install` on unchanged external plugins while still
+  removing duplicate `node_modules/@clusterio` copies. Set `CLUSTERIO_DEV_WEB_RELOAD=true`
+  on the controller to refresh each plugin's `dist/web/manifest.json` on `/api/plugins`
+  without restarting the controller. See `docker-compose.plugins-dev.yml.example` and
+  `tools/dev-reload.ps1`. Existing defaults are unchanged.
+- **Seed controller and plugin settings.** Drop JSON files into
+  `seed-data/controller/config.json` or `seed-data/controller/plugins/*.json` (skipping
+  `*.example.json`) to apply plugin settings before the first controller start, with
+  secret-safe `${ENV_VAR}` expansion. Set `CLUSTERIO_RESEED_CONTROLLER_CONFIG=true` to
+  re-apply seeded settings on subsequent boots for repeatable tests. A validation error
+  stops startup and reports the field name without printing the supplied value.
+
+## 2026-12-24
+
+- **The controller image can unpack game archives.** It now contains `xz`, which `tar` needs for
+  the `.tar.xz` files of factorio.com. A controller plugin that downloads the game, such as
+  Clusterio Asset Library, could not unpack them. The host image already had it. Nothing to do.
+
+## 2026-12-24
+
+- **Restored logs and caches.** Both images check write access as Clusterio before
+  startup and repair common root-owned restores without taking over unrelated
+  subdirectories. If a mount is read-only or another
+  user owns an inaccessible file, startup names the affected directory.
+  [Check storage permissions](docs/consumer-integration.md#restored-file-ownership)
+  before retrying. Existing writable volumes need no changes.
+
 ## 2026-12-24
 
 - **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to

@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to seed-data/controller/plugins/<plugin>.json (without .example.json) to seed controller/plugin settings on first setup (or on every boot with CLUSTERIO_RESEED_CONTROLLER_CONFIG=true). Use ${ENV_VAR} placeholders for secrets so tokens stay in .env.",
+  "global_chat.load_plugin": true,
+  "asset_library.run_library": true,
+  "chat_relay.discord_token": "${CHAT_RELAY_DISCORD_TOKEN}"
+}

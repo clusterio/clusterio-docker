@@ -9,6 +9,8 @@ bash tests/default-mod-pack.test.sh
 bash tests/regenerate-export-guard.test.sh
 bash tests/pin-main-images.test.sh
 bash tests/release-notes.test.sh
+bash tests/install-external-plugins.test.sh
+bash tests/seed-controller-config.test.sh
 node --test tests/*.test.cjs
 ```
 
@@ -22,6 +24,10 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Experimental and production pins, digest checks, refusal of direct production pins, workflow failure propagation and retries |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Changes since the previous stable pin, ignoring experimental tags |
+| `install-external-plugins.test.sh` | `scripts/install-plugins.sh` | `EXTERNAL_PLUGINS_INSTALL_MODE` (`always`, `auto`, `skip`, invalid refusal) and duplicate `node_modules/@clusterio` removal across all modes |
+| `dev-web-manifest-reload.test.cjs` | `scripts/patches/dev-web-manifest-reload.js` | Live `dist/web/manifest.json` refresh on `/api/plugins`, mid-write JSON resilience, idempotency, and safe no-op when upstream changes |
+| `controller-config.test.cjs` | `scripts/controller-config.cjs` | Seeded `config.json` and `plugins/*.json` discovery, `*.example.json` skipping, `${ENV_VAR}` expansion, protected field filtering, and NUL-delimited CLI output |
+| `seed-controller-config.test.sh` | `scripts/seed-controller-config.sh` | Applies seeded plugin settings via `clusteriocontroller config set`, keeps secret values out of logs, and fails loudly on rejected fields |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
@@ -85,7 +91,7 @@ Real host tokens reach containers through the docker client's environment, not a
 
 | Case | Contract |
 |---|---|
-| lifecycle | Fresh boot, non-root hooks, recreation, persisted configuration/mods/assets/logs, served asset bytes; after both containers were killed and recreated, the host runs under the id its token file names (whether or not the controller had saved the hosts it created) |
+| lifecycle | Fresh boot, non-root hooks, recreation, persisted configuration/mods/assets/logs, served asset bytes, appending to restored root-owned logs on both services, writable mods and static directories, and refusal of read-only log storage. After both containers are killed and recreated, the host runs under the id its token file names (whether or not the controller had saved the hosts it created) |
 | first-setup | A first setup is done again by the next start when the admin's name was missing (exit 1, nothing written), when the container was killed in its last step, when a seeded `users.json` was broken and has been corrected, and on a volume that an image up to `2.1.2.r6` left with a config file and no users (its settings stay, and a repair that is killed itself is repeated); each ends healthy with a working admin login, and a restart does not set it up again |
 | shutdown | `docker stop` reaches the controller and host processes (graceful shutdown, no kill) and a controller setting changed just before the stop survives |
 | stale-lock | A killed host leaves a lock naming PID 1 (followed by the process start time); recreated with no configuration writes before start, the host logs `Removing stale host lock file(s) from a previous run`, starts and reconnects. Clusterio 2.1 also treats such a lock as stale by itself, so the case proves the entrypoint removes it, not that the removal is still needed |

@@ -1,0 +1,46 @@
+# ============================================================================
+# Fast Local Plugin Development Overlay (Example)
+# ============================================================================
+# Copy to `docker-compose.plugins-dev.yml` (gitignored if you add it locally)
+# and adjust the bind mounts to point at your sibling plugin checkouts.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.plugins-dev.yml up -d
+#   pwsh tools/dev-reload.ps1 -PluginPath ../chat_relay -Layer controller
+#   pwsh tools/dev-reload.ps1 -PluginPath ../clusterio-asset-library/packages/plugin -Layer web
+#
+# What this enables:
+#   - CLUSTERIO_CAN_RESTART=true        Unlocks Clusterio's Web UI / CLI restart buttons.
+#   - CLUSTERIO_DEV_WEB_RELOAD=true     Refreshes dist/web/manifest.json on /api/plugins so
+#                                       Vite UI rebuilds show up on browser refresh with ZERO
+#                                       controller restart.
+#   - EXTERNAL_PLUGINS_INSTALL_MODE=auto Skips redundant `npm install` on restarts when a
+#                                       mounted plugin's package.json is unchanged (or set
+#                                       `skip` for read-only `:ro` pre-built bind mounts).
+#   - CLUSTERIO_RESEED_CONTROLLER_CONFIG=true  Re-applies seed-data/controller/config.json and
+#                                       seed-data/controller/plugins/*.json on every boot for
+#                                       repeatable test runs (default false: first run only).
+# ============================================================================
+
+services:
+  clusterio-controller:
+    environment:
+      - CLUSTERIO_CAN_RESTART=true
+      - CLUSTERIO_DEV_WEB_RELOAD=true
+      - EXTERNAL_PLUGINS_INSTALL_MODE=auto
+      # - CLUSTERIO_RESEED_CONTROLLER_CONFIG=true
+    volumes:
+      # Mount each local plugin checkout into /clusterio/external_plugins/<plugin_dir>:
+      # - ../chat_relay:/clusterio/external_plugins/chat_relay
+      # - ../clusterio-asset-library/packages/plugin:/clusterio/external_plugins/clusterio_asset_library
+      # - ../FactorioSurfaceExport:/clusterio/external_plugins/surface_export
+      - ./seed-data/external_plugins:/clusterio/external_plugins
+
+  clusterio-host-1:
+    environment:
+      - CLUSTERIO_CAN_RESTART=true
+      - EXTERNAL_PLUGINS_INSTALL_MODE=auto
+    volumes:
+      # Mount host/instance plugins here too so host & Factorio Lua match the controller:
+      # - ../FactorioSurfaceExport:/clusterio/external_plugins/surface_export
+      - ./seed-data/external_plugins:/clusterio/external_plugins

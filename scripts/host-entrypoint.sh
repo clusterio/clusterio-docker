@@ -37,6 +37,8 @@ fi
 # clear any stale copy before the connection check can write it again.
 rm -f /run/clusterio-connected
 
+source /scripts/check-storage.sh
+
 # Mirror Clusterio's on-disk host log to stdout (CLUSTERIO_LOG_TO_STDOUT).
 source /scripts/stream-logs.sh
 start_log_streamer /clusterio/logs/host host
@@ -61,11 +63,10 @@ if [ -d "$SEED_MODS_DIR" ]; then
     for mod_file in "${MOD_FILES[@]}"; do
       mod_name=$(basename "$mod_file")
       if [ ! -f "$HOST_MODS_DIR/$mod_name" ]; then
-        cp "$mod_file" "$HOST_MODS_DIR/$mod_name"
+        gosu clusterio cp "$mod_file" "$HOST_MODS_DIR/$mod_name"
         echo "  Cached: $mod_name"
       fi
     done
-    chown -R clusterio:clusterio "$HOST_MODS_DIR"
   fi
 fi
 
@@ -85,6 +86,11 @@ else
     # a subdir). Pointing factorio_directory here — rather than at a direct install — lets
     # Clusterio auto-download/update the target headless version at runtime on Linux.
     FACTORIO_DIR="$FACTORIO_HOME"
+    # Only the download parent needs write access. Baked versions can be
+    # read-only, and a custom FACTORIO_HOME is not an image-managed path.
+    if [ "$FACTORIO_DIR" = /opt/factorio ]; then
+        check_storage /opt/factorio
+    fi
     echo "No game client present — using headless directory $FACTORIO_DIR (auto-update enabled)"
 fi
 
@@ -291,4 +297,8 @@ CHECK_CONTROLLER_URL=${EFFECTIVE_CONFIG#*$'\n'}
 connection_check &
 # Run the bin directly, not via npx: npm exec does not forward SIGTERM, so the host
 # (and its Factorio servers) would be killed without stopping and saving instances.
-exec gosu clusterio /clusterio/node_modules/.bin/clusteriohost run --config "$CONFIG_PATH"
+HOST_RUN_ARGS=(run --config "$CONFIG_PATH")
+if [ "${CLUSTERIO_CAN_RESTART:-false}" = "true" ]; then
+    HOST_RUN_ARGS+=(--can-restart)
+fi
+exec gosu clusterio /clusterio/node_modules/.bin/clusteriohost "${HOST_RUN_ARGS[@]}"

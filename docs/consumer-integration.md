@@ -368,6 +368,25 @@ hide the previous data even if the host reconnects with its original ID. Back up
 controller and host data, tokens and any custom storage before changing mounts. Keep
 backups private because the configuration contains credentials.
 
+### Restored file ownership
+
+Prefer reusing the existing named volumes. If you restore a tar stream into a
+container, verify numeric ownership afterwards. With Docker Engine 29.8.2,
+`docker cp -a - CONTAINER:/clusterio` changed archived owners to root in these
+images. The same tar stream without `-a` kept its original numeric owners.
+
+At startup the images check log directories and log files, the mods directory
+and its metadata cache. The controller also checks the static directory and a
+headless host checks the top of `/opt/factorio`. The checks run as `clusterio`.
+If access fails, the entrypoint can reassign root-owned directories and
+single-link files in that scope. It leaves file modes, other users' ownership
+and installed Factorio versions alone.
+
+If the check still fails, inspect the named mount and files while the service
+is stopped. Make sure the mount allows writes and uid 1001 can traverse the
+directories and append to existing logs. Correct the affected paths on the
+storage provider before restarting. Keep shared token mounts read-only on hosts.
+
 ### When the tokens volume is lost
 
 The volume holds the controller's own admin login, `config-control.json`, and the hosts' tokens.

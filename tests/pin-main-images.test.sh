@@ -128,4 +128,26 @@ done
 if STUB_WRAPS_IN_INDEX=1 pin --promote-stable 9.9.9.r1 "$A" "$C" "$H"; then fail "alias read-back mismatch accepted"; fi
 pin --promote-stable 9.9.9.r1 "$A" "$C" "$H" || fail "could not repair an interrupted promotion"
 [ "$(tag_of "$C:stable")" = sha256:c1 ] && [ "$(tag_of "$H:stable")" = sha256:h1 ] || fail "retry left a split pair"
+
+echo "10: experimental -> stable promotion keeps the exact soak digest even after main advances"
+reset
+pin 9.9.9.r3-exp.1 "$A" "$C" "$H" || fail "experimental pin failed"
+pin --promote-experimental 9.9.9.r3-exp.1 "$A" "$C" "$H" || fail "experimental promotion failed"
+[ "$(tag_of "$C:experimental")" = sha256:c1 ] && [ "$(tag_of "$H:experimental")" = sha256:h1 ] || fail "wrong experimental tags"
+# Advance :main while experimental is soaking
+publish "$C" c2 "$B"; publish "$H" h2 "$B"
+# Prerelease cannot become stable, latest, or version alias
+for flag in --promote-stable --promote-latest --promote-version; do
+  if pin "$flag" 9.9.9.r3-exp.1 "$A" "$C" "$H"; then fail "experimental tag passed $flag"; fi
+done
+# Pin final production tag FROM the immutable experimental pin (NOT :main!)
+pin --from 9.9.9.r3-exp.1 9.9.9.r3 "$A" "$C" "$H" || fail "promoting from experimental pin failed"
+[ "$(tag_of "$C:9.9.9.r3")" = sha256:c1 ] && [ "$(tag_of "$H:9.9.9.r3")" = sha256:h1 ] || fail "final pin followed main instead of experimental"
+for flag in --promote-stable --promote-latest --promote-version; do
+  pin "$flag" 9.9.9.r3 "$A" "$C" "$H" || fail "$flag failed for final pin"
+done
+[ "$(tag_of "$C:stable")" = sha256:c1 ] && [ "$(tag_of "$H:stable")" = sha256:h1 ] || fail "wrong stable digest"
+[ "$(tag_of "$C:latest")" = sha256:c1 ] && [ "$(tag_of "$H:latest")" = sha256:h1 ] || fail "wrong latest digest"
+[ "$(tag_of "$C:9.9.9")" = sha256:c1 ] && [ "$(tag_of "$H:9.9.9")" = sha256:h1 ] || fail "wrong version alias digest"
+
 echo "PASS: pin-main-images"

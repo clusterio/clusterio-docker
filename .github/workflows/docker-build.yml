@@ -6,7 +6,7 @@ on:
     # GitHub's single-star stops at '/'. That keeps feature branches from publishing
     # image tags. Pre-merge validation for release branches comes from pull_request below.
     # Reserve the moving aliases and immutable pins for their owning workflows.
-    branches: ['*', '!stable', '!latest', '!*.r[0-9]*']
+    branches: ['*', '!stable', '!latest', '!experimental', '!edge', '!*.r[0-9]*']
     # Revision pin tags (<CLUSTERIO_VERSION>.r<N>) build nothing here: release-pin.yml gives
     # the images this workflow published from `main` their pin tag.
   pull_request:
@@ -207,13 +207,15 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.CONTROLLER_IMAGE }}
-          # latest=false: :latest is controlled solely by the is_default_branch raw tag below.
+          # latest=false: :latest, :stable, and :<version> are promoted only from verified
+          # releases (promote-release.yml / release-pin.yml). Pushes to main publish :main
+          # and :edge (plus :experimental when repo variable AUTO_PROMOTE_EXPERIMENTAL=true).
           flavor: latest=false
           tags: |
             type=ref,event=branch
             type=ref,event=pr
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.clusterio_version.outputs.version }},enable={{is_default_branch}}
+            type=raw,value=edge,enable={{is_default_branch}}
+            type=raw,value=experimental,enable=${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && vars.AUTO_PROMOTE_EXPERIMENTAL == 'true' }}
             type=raw,value=${{ github.ref_name }}-clusterio-${{ steps.clusterio_version.outputs.version }},enable=${{ github.event_name != 'pull_request' && github.ref_type == 'branch' }}
           labels: |
             org.opencontainers.image.title=Clusterio Controller
@@ -225,13 +227,15 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.HOST_IMAGE }}
-          # latest=false: :latest is controlled solely by the is_default_branch raw tag below.
+          # latest=false: :latest, :stable, and :<version> are promoted only from verified
+          # releases (promote-release.yml / release-pin.yml). Pushes to main publish :main
+          # and :edge (plus :experimental when repo variable AUTO_PROMOTE_EXPERIMENTAL=true).
           flavor: latest=false
           tags: |
             type=ref,event=branch
             type=ref,event=pr
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.clusterio_version.outputs.version }},enable={{is_default_branch}}
+            type=raw,value=edge,enable={{is_default_branch}}
+            type=raw,value=experimental,enable=${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && vars.AUTO_PROMOTE_EXPERIMENTAL == 'true' }}
             type=raw,value=${{ github.ref_name }}-clusterio-${{ steps.clusterio_version.outputs.version }},enable=${{ github.event_name != 'pull_request' && github.ref_type == 'branch' }}
           labels: |
             org.opencontainers.image.title=Clusterio Host

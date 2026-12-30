@@ -60,10 +60,11 @@ for reproducibility:
 | Tag | Meaning | Mutability |
 |-----|---------|------------|
 | `:2.1.2.rN` | Clusterio version **+** docker revision | **immutable pin — pin the newest one in [Releases](https://github.com/clusterio/clusterio-docker/releases)** |
-| `:2.1.2` | bundled Clusterio version (`main` builds) | moves as the docker layer rebuilds |
-| `:latest` | newest `main` build | moves |
-| `:stable` | newest published production revision, same digest as its immutable pin | moves on release |
-| `:main` | newest `main` build (alias of `:latest`) | moves |
+| `:2.1.2.rN-exp.M` | Experimental preview pin before stable promotion | **immutable prerelease pin** |
+| `:2.1.2` | bundled Clusterio version (promoted releases) | moves on stable release |
+| `:latest` / `:stable` | newest promoted production revision, same digest as its immutable pin | moves on stable release |
+| `:experimental` | experimental soak channel (promoted via `approve-experimental`, or auto-updated from `main` when `AUTO_PROMOTE_EXPERIMENTAL=true`) | moves on experimental release |
+| `:main` / `:edge` | newest accepted `main` build | moves on push to `main` |
 
 `.rN` (separated by a dot, not a hyphen) resets to `r1` on each Clusterio bump; a `2.1.2.rN`
 git tag mints an immutable pin. `main` also publishes a convenience pair tag `:main-clusterio-<version>` (moves per
@@ -85,8 +86,9 @@ Set `CLUSTERIO_IMAGE_TAG` in `.env` for the controller and all hosts together.
 
 | Compose setting | Docker images | Default Factorio for new seeds and client downloads |
 |---|---|---|
-| `latest` (default) or `main` | Latest accepted main build | `latest`, which can include experimental builds |
-| `stable` | Most recent production release | Exact version selected for that release |
+| `latest` (default) or `stable` | Most recent promoted production release | Exact version selected for that release (`2.1.28`) |
+| `experimental` or `2.1.2.r8-exp.1` | Experimental pre-release soak track | `latest`, which can include experimental builds |
+| `main` or `edge` | Latest accepted `main` build | `latest`, which can include experimental builds |
 | `2.1.2.r7` | Fixed revision | `2.1.28` |
 
 For example, to follow released images and choose the newest **stable game** independently:
@@ -113,11 +115,14 @@ pulled. If the variable is absent, new seeds and client downloads use the `stabl
 ### Branch model
 
 `main` is the default branch, built from the **`release`** target (npm `@clusterio/*` packages,
-pinned via `CLUSTERIO_VERSION`). `:latest` and the Clusterio version tag publish from it.
+pinned via `CLUSTERIO_VERSION`). Pushes to `main` publish `:main` and `:edge` (plus `:experimental`
+when repo variable `AUTO_PROMOTE_EXPERIMENTAL=true`). Promoted releases move `:stable`, `:latest`,
+and `:<version>` by digest via `.github/workflows/promote-release.yml` (two-button `approve-experimental`
+→ `approve-stable` promotion) or `.github/workflows/release-pin.yml`.
 
 | Branch | Build target | Published as |
 |--------|--------------|--------------|
-| `main` (**default**) | `release` (npm `@clusterio/*`) | `:latest`, `:main`, the Clusterio version tag |
+| `main` (**default**) | `release` (npm `@clusterio/*`) | `:main`, `:edge`, `:main-clusterio-<version>` (and `:experimental` when `AUTO_PROMOTE_EXPERIMENTAL=true`) |
 | Any other branch without a `/` in its name, e.g. `factorio-<X.Y>` | `custom`: Clusterio source from the branch of the same name in the `solarcloud7/clusterio` fork, or from the fork's default branch when it has none | the branch name |
 
 The `custom` target is for a Factorio line the npm release does not support: branch

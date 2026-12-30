@@ -1,0 +1,229 @@
+name: Promote release (experimental → stable)
+
+# Two-button Docker image promotion pipeline (no rebuild between channels):
+#   1. approve-experimental → publish-experimental
+#      Pins the verified :main build for the selected commit to immutable :<tag>-exp.<M>,
+#      moves :experimental to that exact digest, and creates a GitHub Pre-release.
+#   2. Soak :experimental on dev/staging clusters (CLUSTERIO_IMAGE_TAG=experimental).
+#   3. approve-stable → publish-stable
+#      Reads the exact immutable digest from :<tag>-exp.<M> (even if :main moved during
+#      soak), pins immutable :<tag>, moves :stable, :latest, and :<CLUSTERIO_VERSION>
+#      to that exact digest, pushes the git tag, and publishes the final GitHub Release.
+#
+# Configure GitHub Environments `approve-experimental` and `approve-stable` with
+# required reviewers in repository Settings → Environments to gate each button.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Target production revision pin (e.g. 2.1.2.r8)"
+        required: true
+        type: string
+      exp_number:
+        description: "Experimental attempt number (creates <tag>-exp.<N>, default 1)"
+        required: false
+        default: "1"
+        type: string
+      commit:
+        description: "Exact commit SHA on main to promote (blank = current main HEAD)"
+        required: false
+        default: ""
+        type: string
+
+env:
+  REGISTRY: ghcr.io
+  CONTROLLER_IMAGE: ${{ github.repository }}-controller
+  HOST_IMAGE: ${{ github.repository }}-host
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      exp_tag: ${{ steps.resolve.outputs.exp_tag }}
+      clusterio_version: ${{ steps.resolve.outputs.clusterio_version }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate inputs and resolve target commit
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_EXP: ${{ inputs.exp_number }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          COMMIT="${INPUT_COMMIT:-$(git rev-parse HEAD)}"
+          git merge-base --is-ancestor "$COMMIT" origin/main \
+            || { echo "::error::Commit $COMMIT is not on main."; exit 1; }
+          git checkout --detach "$COMMIT"
+
+          V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
+          test -n "$V" || { echo "::error::Could not resolve CLUSTERIO_VERSION from Dockerfile.host."; exit 1; }
+          [[ "$INPUT_TAG" == "$V".r* && "${INPUT_TAG#"$V".r}" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::Expected tag '$V.r<N>' (got '$INPUT_TAG')."; exit 1; }
+          [[ "$INPUT_EXP" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::Expected positive integer exp_number (got '$INPUT_EXP')."; exit 1; }
+
+          EXP_TAG="${INPUT_TAG}-exp.${INPUT_EXP}"
+          RUN=$(gh run list --workflow docker-build.yml --branch main --event push --commit "$COMMIT" \
+            --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty')
+          [ -n "$RUN" ] || { echo "::error::No main docker-build.yml run found for $COMMIT."; exit 1; }
+          STATE=$(printf '%s' "$RUN" | jq -r '.status + " " + (.conclusion // "")')
+          [ "$STATE" = "completed success" ] \
+            || { echo "::error::Main docker-build.yml run for $COMMIT is '$STATE' (must be 'completed success')."; exit 1; }
+
+          {
+            echo "commit=$COMMIT"
+            echo "tag=$INPUT_TAG"
+            echo "exp_tag=$EXP_TAG"
+            echo "clusterio_version=$V"
+          } >> "$GITHUB_OUTPUT"
+          echo "Ready to promote commit \`$COMMIT\` → \`$EXP_TAG\` → \`$INPUT_TAG\` (Clusterio $V)." >> "$GITHUB_STEP_SUMMARY"
+
+  approve-experimental:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: approve-experimental
+    steps:
+      - name: Experimental approval recorded
+        run: echo "Approved experimental promotion of ${{ needs.prepare.outputs.exp_tag }} (${{ needs.prepare.outputs.commit }})."
+
+  publish-experimental:
+    needs: [prepare, approve-experimental]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: promote-experimental-images
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pin immutable experimental tag and move :experimental by digest
+        env:
+          EXP_TAG: ${{ needs.prepare.outputs.exp_tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          bash .github/scripts/pin-main-images.sh "$EXP_TAG" "$COMMIT" \
+            "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/pin-main-images.sh --promote-experimental "$EXP_TAG" "$COMMIT" \
+            "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub Pre-release for experimental pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXP_TAG: ${{ needs.prepare.outputs.exp_tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          V: ${{ needs.prepare.outputs.clusterio_version }}
+        run: |
+          if gh release view "$EXP_TAG" >/dev/null 2>&1; then
+            echo "Pre-release $EXP_TAG already exists — leaving it unchanged."
+            exit 0
+          fi
+          {
+            echo "Experimental preview images: \`${REGISTRY}/${CONTROLLER_IMAGE}:${EXP_TAG}\` and \`${REGISTRY}/${HOST_IMAGE}:${EXP_TAG}\` (also tagged \`:experimental\`)."
+            echo
+            echo "Commit: \`${COMMIT}\` · Clusterio **${V}**."
+            echo
+            echo "Test with \`CLUSTERIO_IMAGE_TAG=experimental\` or \`CLUSTERIO_IMAGE_TAG=${EXP_TAG}\`. Approve \`approve-stable\` in this workflow run to promote these exact digests to \`:stable\` and \`:latest\`."
+          } > pre-release-notes.md
+          gh release create "$EXP_TAG" --target "$COMMIT" --prerelease \
+            --title "$EXP_TAG (Experimental) — Clusterio $V" --notes-file pre-release-notes.md
+
+  approve-stable:
+    needs: [prepare, publish-experimental]
+    runs-on: ubuntu-latest
+    environment: approve-stable
+    steps:
+      - name: Production approval recorded
+        run: echo "Approved stable promotion of ${{ needs.prepare.outputs.tag }} from ${{ needs.prepare.outputs.exp_tag }}."
+
+  publish-stable:
+    needs: [prepare, publish-experimental, approve-stable]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: promote-stable-images
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote exact experimental digests to immutable pin, :stable, :latest, and :<version>
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          EXP_TAG: ${{ needs.prepare.outputs.exp_tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          # Reads from the immutable experimental pin (NOT :main), so commits merged
+          # during soak can never sneak into the promoted release.
+          bash .github/scripts/pin-main-images.sh --from "$EXP_TAG" "$TAG" "$COMMIT" \
+            "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
+          for flag in --promote-stable --promote-latest --promote-version; do
+            bash .github/scripts/pin-main-images.sh "$flag" "$TAG" "$COMMIT" \
+              "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Push git tag and publish final GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          V: ${{ needs.prepare.outputs.clusterio_version }}
+        run: |
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" "$COMMIT" -m "Release $TAG (Clusterio $V)"
+            git push origin "refs/tags/$TAG"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — leaving it unchanged."
+            exit 0
+          fi
+          bash .github/scripts/release-notes.sh "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > changes.md
+          source scripts/factorio-track.sh
+          {
+            echo "Images: \`${REGISTRY}/${CONTROLLER_IMAGE}:${TAG}\` and \`${REGISTRY}/${HOST_IMAGE}:${TAG}\` (also promoted to \`:stable\`, \`:latest\`, and \`:${V}\`) — immutable pin on Clusterio **${V}**. Upstream notes: https://github.com/clusterio/clusterio/releases/tag/v${V}."
+            echo "New Compose seeds on this pin default to Factorio **$STABLE_FACTORIO_VERSION**. Set \`FACTORIO_VERSION\` to choose another version."
+            echo
+            cat changes.md
+          } > release-notes.md
+          gh release create "$TAG" --verify-tag --latest --title "$TAG — Clusterio $V" --notes-file release-notes.md

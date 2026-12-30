@@ -11,6 +11,17 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-30
+
+- **Controlled experimental → stable release tracks.** Pushes to `main` now publish
+  `:main` and `:edge` (plus `:experimental` when repo variable
+  `AUTO_PROMOTE_EXPERIMENTAL=true`) without overwriting `:latest` or `:2.1.2`.
+  Use the two-button **Promote release** workflow (`approve-experimental` →
+  `approve-stable`) to soak an immutable experimental pin (`:2.1.2.rN-exp.M` /
+  `:experimental`), then promote that exact verified digest to `:2.1.2.rN`, `:stable`,
+  `:latest`, and `:2.1.2`. Set `CLUSTERIO_IMAGE_TAG=experimental` (or `main`) to follow
+  experimental builds; `:latest` now tracks promoted production releases.
+
 ## 2026-12-24
 
 - **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to

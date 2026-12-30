@@ -118,6 +118,11 @@ if [ "$FIRST_RUN" = true ]; then
     gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$SETUP_CONFIG"
   fi
 
+  # Seed controller and plugin settings (seed-data/controller/config.json and
+  # seed-data/controller/plugins/*.json) before bootstrap/startup so plugins
+  # receive their initial config on the very first boot.
+  /scripts/seed-controller-config.sh "$SEED_DATA_DIR/controller" "$SETUP_CONFIG"
+
   # --- Bootstrap (must run BEFORE controller starts) ---
   # These commands modify database files on disk. The controller loads them
   # into memory at startup, so they must be written before `controller run`.
@@ -152,6 +157,10 @@ if [ "$FIRST_RUN" = true ]; then
 
   # The setup is complete: from here on this is not a first run any more.
   mv "$SETUP_CONFIG" "$CONFIG_PATH"
+elif [ "${CLUSTERIO_RESEED_CONTROLLER_CONFIG:-false}" = "true" ]; then
+  # Opt-in re-application of seeded controller/plugin settings on existing volumes
+  # (useful for repeatable automated tests without wiping saves, users, or tokens).
+  /scripts/seed-controller-config.sh "$SEED_DATA_DIR/controller" "$CONFIG_PATH"
 fi
 
 # Log retention is applied at startup and hourly. Verify the setting before starting
@@ -176,11 +185,25 @@ if [ "${CONTROLLER_STATIC_CACHE_MODE:-revalidate}" != "immutable" ]; then
   node /scripts/patches/disable-immutable-cache.js
 fi
 
+# Opt-in dev web-manifest reload: refreshes each plugin's dist/web/manifest.json
+# on /api/plugins so bind-mounted plugin UI rebuilds take effect on browser refresh
+# without restarting the controller. Safe no-op once upstream core supports this.
+if [ "${CLUSTERIO_DEV_WEB_RELOAD:-false}" = "true" ]; then
+  node /scripts/patches/dev-web-manifest-reload.js
+fi
+
 /scripts/run-pre-start.sh controller "$CONFIG_PATH"
 
 # Start controller in background. Run the bin directly, not via npx: npm exec does not
 # forward SIGTERM, so the controller would be killed without saving its data.
-gosu clusterio /clusterio/node_modules/.bin/clusteriocontroller run --config "$CONFIG_PATH" &
+# When CLUSTERIO_CAN_RESTART=true (used with Docker restart policies), Clusterio enables
+# its built-in controller restart API/UI button and exits non-zero on restart so Docker
+# brings it right back up.
+CONTROLLER_RUN_ARGS=(run --config "$CONFIG_PATH")
+if [ "${CLUSTERIO_CAN_RESTART:-false}" = "true" ]; then
+  CONTROLLER_RUN_ARGS+=(--can-restart)
+fi
+gosu clusterio /clusterio/node_modules/.bin/clusteriocontroller "${CONTROLLER_RUN_ARGS[@]}" &
 CONTROLLER_PID=$!
 
 # Forward signals to the controller process for graceful shutdown

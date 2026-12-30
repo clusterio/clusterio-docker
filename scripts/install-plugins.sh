@@ -126,6 +126,8 @@ install_external_plugins() {
       if [ "$rc" -ne 0 ]; then
         echo "  WARNING: npm install failed for plugin '$plugin_name' (exit $rc; npm's output is above). The plugin stays mounted as it is and loads only if its directory already holds what it needs." >&2
       elif [ "$mode" = "auto" ] && [ -n "$manifest_hash" ]; then
+        # npm may create or update package-lock.json during this install.
+        manifest_hash=$(_external_plugin_manifest_hash "$plugin")
         mkdir -p "$hash_dir"
         printf '%s\n' "$manifest_hash" > "$hash_file"
       fi

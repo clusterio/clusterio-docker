@@ -41,7 +41,11 @@ echo "Applying seeded controller & plugin settings from $SEED_CONTROLLER_DIR..."
 COUNT=0
 while IFS= read -r -d '' field && IFS= read -r -d '' value; do
   echo "  Setting config: $field"
-  if ! gosu clusterio "$CONTROLLER_BIN" --log-level error config set "$field" "$value" --config "$CONFIG_TARGET"; then
+  # Clusterio 2.1.2 can log a validation error and still exit zero. At
+  # --log-level error a successful set is silent. Never forward diagnostics
+  # from a plugin validator, which can include the expanded value.
+  if ! diagnostic=$(gosu clusterio "$CONTROLLER_BIN" --log-level error config set "$field" "$value" --config "$CONFIG_TARGET" 2>&1) \
+      || [ -n "$diagnostic" ]; then
     echo "ERROR: Clusterio rejected seeded config field '$field' (check plugin installation and field schema)" >&2
     exit 1
   fi

@@ -31,6 +31,8 @@ cat > "$BIN_DIR/npm" <<EOF
 #!/usr/bin/env bash
 echo "\$PWD|\$*" >> "$NPM_LOG"
 mkdir -p "\$PWD/node_modules/@clusterio/lib"
+# Like npm on a fresh checkout, create a lockfile on the first install.
+echo '{"lockfileVersion":3}' > "\$PWD/package-lock.json"
 EOF
 chmod +x "$BIN_DIR/npm"
 

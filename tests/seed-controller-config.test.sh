@@ -21,6 +21,10 @@ chmod +x "$BIN_DIR/gosu"
 cat > "$BIN_DIR/fake-controller" <<EOF
 #!/usr/bin/env bash
 # Args: --log-level error config set <field> <value> --config <path>
+if [ "\$5" = "bad_plugin.invalid_value" ]; then
+  echo "Rejected value \$6" >&2
+  exit 0
+fi
 if [ "\$5" = "bad_plugin.unknown_field" ]; then
   echo "Unknown field bad_plugin.unknown_field" >&2
   exit 1
@@ -74,5 +78,15 @@ if SUPER_SECRET_TOKEN="x" bash "$REPO_ROOT/scripts/seed-controller-config.sh" "$
   echo "FAIL: rejected Clusterio config field should fail" >&2
   exit 1
 fi
+
+# 4. The pinned CLI can log a rejection and exit zero. Keep the value private.
+cat > "$SEED_DIR/plugins/bad.json" <<'EOF'
+{"bad_plugin.invalid_value":"${SUPER_SECRET_TOKEN}"}
+EOF
+if OUTPUT=$(SUPER_SECRET_TOKEN="do-not-leak-999" bash "$REPO_ROOT/scripts/seed-controller-config.sh" "$SEED_DIR" "$TMP_DIR/config-controller.json" 2>&1); then
+  echo "FAIL: a logged rejection with exit zero should stop startup" >&2
+  exit 1
+fi
+[[ "$OUTPUT" == *bad_plugin.invalid_value* && "$OUTPUT" != *do-not-leak-999* ]] || exit 1
 
 echo "PASS: seed-controller-config.test.sh"

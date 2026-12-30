@@ -20,6 +20,8 @@ function getPlugins(req, res) {
         let name = pluginInfo.name;
         const loaded = req.app.locals.controller.loadedPlugins.has(pluginInfo);
         const enabled = loaded && req.app.locals.controller.config.get(\`\${pluginInfo.name}.load_plugin\`);
+        // Clusterio 2.1.2 emits a multi-line TypeScript comment here.
+        // Comments must not disable the patch.
         let web = { main: undefined, error: undefined };
         let devPlugins = req.app.locals.devPlugins;
         if (devPlugins && devPlugins.has(name)) {

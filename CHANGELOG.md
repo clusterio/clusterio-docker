@@ -25,7 +25,8 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   `seed-data/controller/config.json` or `seed-data/controller/plugins/*.json` (skipping
   `*.example.json`) to apply plugin settings before the first controller start, with
   secret-safe `${ENV_VAR}` expansion. Set `CLUSTERIO_RESEED_CONTROLLER_CONFIG=true` to
-  re-apply seeded settings on subsequent boots for repeatable tests.
+  re-apply seeded settings on subsequent boots for repeatable tests. A validation error
+  stops startup and reports the field name without printing the supplied value.
 
 ## 2026-12-24
 

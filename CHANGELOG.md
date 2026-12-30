@@ -13,6 +13,19 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-30
 
+- **Controlled experimental → stable release tracks.** Pushes to `main` now publish
+  `:main` and `:edge` (plus `:experimental` when repo variable
+  `AUTO_PROMOTE_EXPERIMENTAL=true`) without overwriting `:latest` or `:2.1.2`.
+  Use the two-button **Promote release** workflow (`approve-experimental` →
+  `approve-stable`) to soak an immutable experimental pin (`:2.1.2.rN-exp.M` /
+  `:experimental`), then promote that exact verified digest to `:2.1.2.rN`, `:stable`,
+  `:latest`, and `:2.1.2`. Set `CLUSTERIO_IMAGE_TAG=experimental` (or `main`) to follow
+  experimental builds. Only **Promote release** publishes production images. Tag pushes
+  no longer publish. Configure required reviewers on both approval environments
+  before using this workflow. An image promotion error stops the run immediately.
+
+## 2026-12-30
+
 - **Faster local plugin development (opt-in).** Set `CLUSTERIO_CAN_RESTART=true` to pass
   `--can-restart` to the controller and host so Clusterio's built-in restart commands work
   inside Docker. Set `EXTERNAL_PLUGINS_INSTALL_MODE=auto` (or `skip` for pre-built `:ro`

@@ -4,8 +4,8 @@
 STABLE_FACTORIO_VERSION=2.1.28
 if [ -z "${FACTORIO_VERSION:-}" ]; then
     case "${CLUSTERIO_IMAGE_TAG:-}" in
-        latest|main) FACTORIO_VERSION=latest ;;
-        stable|[0-9]*.r[0-9]*) FACTORIO_VERSION="$STABLE_FACTORIO_VERSION" ;;
+        main|edge|experimental|*-exp.*) FACTORIO_VERSION=latest ;;
+        latest|stable|[0-9]*.r[0-9]*) FACTORIO_VERSION="$STABLE_FACTORIO_VERSION" ;;
         *) FACTORIO_VERSION=stable ;;
     esac
 fi

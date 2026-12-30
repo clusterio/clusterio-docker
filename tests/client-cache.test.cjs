@@ -19,11 +19,14 @@ test("the image tag supplies a default only when no game version is selected", {
   }
   const pin = selected("stable");
   assert.match(pin, /^\d+\.\d+\.\d+$/);
+  assert.equal(selected("latest"),pin);
   assert.equal(selected("2.1.2.r7"),pin);
   assert.equal(selected("main"),"latest");
-  assert.equal(selected("latest"),"latest");
+  assert.equal(selected("edge"),"latest");
+  assert.equal(selected("experimental"),"latest");
+  assert.equal(selected("2.1.2.r8-exp.1"),"latest");
   assert.equal(selected(""),"stable");
-  assert.equal(selected("latest","stable"),"stable");
+  assert.equal(selected("experimental","stable"),"stable");
   assert.equal(selected("stable","2.1.25"),"2.1.25");
 });
 

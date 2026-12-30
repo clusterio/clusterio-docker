@@ -48,6 +48,23 @@ jobs:
       exp_tag: ${{ steps.resolve.outputs.exp_tag }}
       clusterio_version: ${{ steps.resolve.outputs.clusterio_version }}
     steps:
+      - name: Require reviewers on both release environments
+        id: verify_approvals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run Promote release from main."; exit 1; }
+          for gate in approve-experimental approve-stable; do
+            if ! reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/$gate" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length') \
+                || ! [[ "$reviewers" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Cannot verify required reviewers for $gate. Check Settings → Environments."
+              exit 1
+            fi
+          done
+
       - name: Checkout main
         uses: actions/checkout@v7
         with:

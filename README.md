@@ -117,8 +117,8 @@ pulled. If the variable is absent, new seeds and client downloads use the `stabl
 
 Only [Promote release](.github/workflows/promote-release.yml) publishes production images.
 Before the first run, create the GitHub environments `approve-experimental` and
-`approve-stable` with required reviewers in **Settings → Environments**. Without required
-reviewers, the workflow may proceed through both approvals without waiting.
+`approve-stable` with required reviewers in **Settings → Environments**. The workflow stops
+before publication if it cannot verify both reviewer rules.
 
 1. Wait for the `main` build to pass and publish both images. Under **Actions → Promote
    release → Run workflow**, select `main`, enter an unused revision such as `2.1.2.r8`

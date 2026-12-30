@@ -170,7 +170,7 @@ done
 # Execute the actual run blocks with the fake registry. A failing pin piped to
 # tee must end the step before any other alias or the GitHub Release step.
 workflow="$REPO_ROOT/.github/workflows/promote-release.yml"
-run_step() {
+extract_step() {
   local step="$1"
   awk -v id="$step" '
     $0 == "        id: " id { found=1 }
@@ -179,7 +179,11 @@ run_step() {
     body && /^      - / { exit }
     body { sub(/^          /,""); print }
   ' "$workflow" > "$WORK/step"
-  grep -q 'pin-main-images.sh' "$WORK/step" || fail "missing $step step"
+  [ -s "$WORK/step" ] || fail "missing $step step"
+}
+run_step() {
+  extract_step "$1"
+  grep -q 'pin-main-images.sh' "$WORK/step" || fail "missing $1 promotion"
   (cd "$REPO_ROOT" && REGISTRY=registry.test CONTROLLER_IMAGE=x-controller HOST_IMAGE=x-host \
     TAG=9.9.9.r3 EXP_TAG=9.9.9.r3-exp.1 COMMIT="$A" GITHUB_STEP_SUMMARY="$WORK/summary" \
     bash -e "$WORK/step") > "$WORK/out" 2> "$WORK/err"
@@ -201,5 +205,26 @@ run_step promote_stable || fail "retry failed"
 for alias in stable latest 9.9.9; do
   [ "$(tag_of "$C:$alias")" = sha256:c1 ] && [ "$(tag_of "$H:$alias")" = sha256:h1 ] || fail "$alias lost the preview"
 done
+
+echo "13: release dispatch requires main and two verified reviewer rules"
+extract_step verify_approvals
+cat > "$WORK/bin/gh" <<'SH'
+#!/bin/bash
+case "$2" in
+  */approve-experimental) echo "$PREVIEW_REVIEWERS" ;;
+  */approve-stable) [ "$STABLE_REVIEWERS" != missing ] || exit 1; echo "$STABLE_REVIEWERS" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$WORK/bin/gh"
+verify_gates() {
+  GITHUB_REF="refs/heads/$1" GITHUB_REPOSITORY=test/repo PREVIEW_REVIEWERS="$2" STABLE_REVIEWERS="$3" \
+    bash "$WORK/step" > "$WORK/out" 2> "$WORK/err"
+}
+if verify_gates other 1 1; then fail "allowed a dispatch off main"; fi
+if verify_gates main 0 1; then fail "missing preview reviewers accepted"; fi
+if verify_gates main 1 0; then fail "missing stable reviewers accepted"; fi
+if verify_gates main 1 missing; then fail "missing environment accepted"; fi
+verify_gates main 1 2 || fail "protected release refused"
 
 echo "PASS: pin-main-images"

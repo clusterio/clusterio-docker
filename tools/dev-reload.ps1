@@ -150,7 +150,7 @@ function Wait-ControllerPlugins([string]$Url, [int]$TimeoutSeconds = 45) {
 }
 
 # 1. Resolve and validate plugin directory
-$resolvedPlugin = (Resolve-Path $PluginPath).Path
+$resolvedPlugin = (Resolve-Path -LiteralPath $PluginPath).Path
 $pkgJsonPath = Join-Path $resolvedPlugin "package.json"
 if (-not (Test-Path $pkgJsonPath)) {
     throw "No package.json found at $pkgJsonPath"
@@ -158,7 +158,7 @@ if (-not (Test-Path $pkgJsonPath)) {
 $pkg = Get-Content -Raw $pkgJsonPath | ConvertFrom-Json
 $pkgName = [string]$pkg.name
 $pkgVersion = [string]$pkg.version
-$hasBuildScript = ($null -ne $pkg.scripts) -and ($pkg.scripts.PSObject.Properties.Name -contains "build")
+$hasBuildScript = $pkg.PSObject.Properties["scripts"] -and $pkg.scripts -and $pkg.scripts.PSObject.Properties["build"]
 
 if ($Layer -eq "lua" -and -not $Instance) {
     throw "-Layer lua requires -Instance <name> so only the target Factorio server is restarted."
@@ -201,7 +201,7 @@ if (Test-Path $dupClusterio) {
     if ($CleanDuplicateClusterio) {
         Write-Step "Removing local $dupClusterio (-CleanDuplicateClusterio)"
         if (-not $DryRun) {
-            Remove-Item -Recurse -Force $dupClusterio
+            Remove-Item -LiteralPath $dupClusterio -Recurse -Force
         }
     } else {
         Write-Warning "Local $dupClusterio exists (normal for host devDependencies; note that writable Docker mounts strip it at startup, while :ro mounts require -CleanDuplicateClusterio or staging without node_modules/@clusterio)."
@@ -255,12 +255,15 @@ switch ($Layer) {
 
 # 6. Verify live plugin status from /api/plugins
 Write-Step "Verifying loaded plugins at $ControllerUrl/api/plugins..."
-$plugins = Wait-ControllerPlugins -Url $ControllerUrl
+$plugins = @(Wait-ControllerPlugins -Url $ControllerUrl)
 if (-not $DryRun) {
-    $match = $plugins | Where-Object { $_.npmPackage -eq $pkgName -or $_.name -eq (Split-Path -Leaf $resolvedPlugin) } | Select-Object -First 1
+    $match = $plugins | Where-Object {
+        ($_.PSObject.Properties["npmPackage"] -and $_.npmPackage -eq $pkgName) -or
+        $_.name -eq (Split-Path -Leaf $resolvedPlugin)
+    } | Select-Object -First 1
     if ($match) {
-        $webInfo = if ($match.web -and $match.web.main) { "web.main=$($match.web.main)" }
-                   elseif ($match.web -and $match.web.error) { "web.error=$($match.web.error)" }
+        $webInfo = if ($match.web -and $match.web.PSObject.Properties["main"] -and $match.web.main) { "web.main=$($match.web.main)" }
+                   elseif ($match.web -and $match.web.PSObject.Properties["error"] -and $match.web.error) { "web.error=$($match.web.error)" }
                    else { "no web bundle" }
         Write-Host "[dev-reload] LIVE: $($match.name)@$($match.version) loaded=$($match.loaded) enabled=$($match.enabled) ($webInfo)" -ForegroundColor Green
         if (-not $match.loaded) {

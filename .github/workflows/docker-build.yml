@@ -6,9 +6,8 @@ on:
     # GitHub's single-star stops at '/'. That keeps feature branches from publishing
     # image tags. Pre-merge validation for release branches comes from pull_request below.
     # Reserve the moving aliases and immutable pins for their owning workflows.
-    branches: ['*', '!stable', '!latest', '!experimental', '!edge', '!*.r[0-9]*']
-    # Revision pin tags (<CLUSTERIO_VERSION>.r<N>) build nothing here: release-pin.yml gives
-    # the images this workflow published from `main` their pin tag.
+    branches: ['*', '!stable', '!latest', '!experimental', '!edge', '![0-9]+.[0-9]+.[0-9]+', '!*.r[0-9]*']
+    # Tag pushes never publish. Promote release owns all production aliases and pins.
   pull_request:
     branches: [main, 'factorio-*']
 
@@ -104,13 +103,11 @@ jobs:
                 and .environment.FACTORIO_VERSION == "2.1.25")'
           done
 
-      # Stubbed, no registry. release-pin.yml runs the script for real only when a
-      # revision pin tag is pushed, so this is the check of it a pull request gets.
-      - name: Revision pin — only main's images for the tagged commit
+      # Exercise both promotion steps with a stub registry.
+      - name: Promote release — preserve the experimental digests and stop on errors
         run: bash tests/pin-main-images.test.sh
 
-      # Also run for real only on a revision pin tag.
-      - name: Revision pin — release notes since the previous pin
+      - name: Promote release — release notes since the previous stable pin
         run: bash tests/release-notes.test.sh
 
       - name: Resolve Clusterio version for release image tag
@@ -208,7 +205,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.CONTROLLER_IMAGE }}
           # latest=false: :latest, :stable, and :<version> are promoted only from verified
-          # releases (promote-release.yml / release-pin.yml). Pushes to main publish :main
+          # releases (promote-release.yml). Pushes to main publish :main
           # and :edge (plus :experimental when repo variable AUTO_PROMOTE_EXPERIMENTAL=true).
           flavor: latest=false
           tags: |
@@ -228,7 +225,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.HOST_IMAGE }}
           # latest=false: :latest, :stable, and :<version> are promoted only from verified
-          # releases (promote-release.yml / release-pin.yml). Pushes to main publish :main
+          # releases (promote-release.yml). Pushes to main publish :main
           # and :edge (plus :experimental when repo variable AUTO_PROMOTE_EXPERIMENTAL=true).
           flavor: latest=false
           tags: |

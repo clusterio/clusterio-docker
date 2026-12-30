@@ -45,16 +45,10 @@ target, for a Factorio version the npm release does not support.
 
 ## Releasing
 
-See [CLAUDE.md](CLAUDE.md) → “Release Process”. In short: bump `CLUSTERIO_VERSION`
-in both Dockerfiles, open a PR, and merge once green — the `main` push publishes
-the images.
-
-> **Immutable pins are git-tagged `<CLUSTERIO_VERSION>.r<N>`** (e.g. `2.1.2.r1`),
-> **not** `v*`. Only the `<version>.rN` shape triggers the pin workflow — a `v1.2.0`-style
-> tag matches **no** trigger and **silently does nothing** (no images, no error). Tag the
-> commit `:main` was last published from; on any other commit that has `release-pin.yml`
-> the workflow fails and tags nothing. Increment `.rN` for docker-layer changes on the same Clusterio
-> version; it resets to `r1` on each Clusterio bump.
+Merge a green PR into `main` and wait for the accepted images to publish to `:main`
+and `:edge`. Follow [Promote a release](README.md#promote-a-release) to approve the
+experimental pair, test it, and approve those digests for production. The workflow
+creates the Git tags. Increment `.rN` for Docker changes on the same Clusterio version.
 
 ## Pull requests
 

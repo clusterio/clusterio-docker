@@ -63,7 +63,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           COMMIT="${INPUT_COMMIT:-$(git rev-parse HEAD)}"
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected a full commit SHA."; exit 1; }
           git merge-base --is-ancestor "$COMMIT" origin/main \
             || { echo "::error::Commit $COMMIT is not on main."; exit 1; }
           git checkout --detach "$COMMIT"
@@ -76,6 +78,12 @@ jobs:
             || { echo "::error::Expected positive integer exp_number (got '$INPUT_EXP')."; exit 1; }
 
           EXP_TAG="${INPUT_TAG}-exp.${INPUT_EXP}"
+          for tag in "$EXP_TAG" "$INPUT_TAG"; do
+            if git show-ref --verify --quiet "refs/tags/$tag" && [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$COMMIT" ]; then
+              echo "::error::Git tag $tag already names a different commit."
+              exit 1
+            fi
+          done
           RUN=$(gh run list --workflow docker-build.yml --branch main --event push --commit "$COMMIT" \
             --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty')
           [ -n "$RUN" ] || { echo "::error::No main docker-build.yml run found for $COMMIT."; exit 1; }
@@ -124,10 +132,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pin immutable experimental tag and move :experimental by digest
+        id: promote_experimental
+        shell: bash
         env:
           EXP_TAG: ${{ needs.prepare.outputs.exp_tag }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
+          set -euo pipefail
           bash .github/scripts/pin-main-images.sh "$EXP_TAG" "$COMMIT" \
             "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
           bash .github/scripts/pin-main-images.sh --promote-experimental "$EXP_TAG" "$COMMIT" \
@@ -187,13 +198,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Promote exact experimental digests to immutable pin, :stable, :latest, and :<version>
+        id: promote_stable
+        shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           EXP_TAG: ${{ needs.prepare.outputs.exp_tag }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
-          # Reads from the immutable experimental pin (NOT :main), so commits merged
-          # during soak can never sneak into the promoted release.
+          set -euo pipefail
+          # Stop before touching production if a conflicting tag appeared during soak.
+          if git show-ref --verify --quiet "refs/tags/$TAG" && [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$COMMIT" ]; then
+            echo "::error::Git tag $TAG already names a different commit."
+            exit 1
+          fi
           bash .github/scripts/pin-main-images.sh --from "$EXP_TAG" "$TAG" "$COMMIT" \
             "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
           for flag in --promote-stable --promote-latest --promote-version; do

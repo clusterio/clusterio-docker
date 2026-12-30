@@ -20,8 +20,8 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod, and none of a mod with a zip that could not be uploaded; what is reported when an upload, the mod pack or the change to it fails |
 | `default-mod-pack.test.sh` | `scripts/default-mod-pack.sh` | A mod pack is created only when the controller lists none of that name; what is reported when it can't be found, created or set |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
-| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Immutable revision pins, moving both stable aliases by digest, refusals, read-back and recovery after a partial promotion |
-| `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
+| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Experimental and production pins, digest checks, refusal of direct production pins, workflow failure propagation and retries |
+| `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Changes since the previous stable pin, ignoring experimental tags |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |

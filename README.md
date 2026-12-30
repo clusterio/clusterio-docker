@@ -66,9 +66,10 @@ for reproducibility:
 | `:experimental` | experimental soak channel (promoted via `approve-experimental`, or auto-updated from `main` when `AUTO_PROMOTE_EXPERIMENTAL=true`) | moves on experimental release |
 | `:main` / `:edge` | newest accepted `main` build | moves on push to `main` |
 
-`.rN` (separated by a dot, not a hyphen) resets to `r1` on each Clusterio bump; a `2.1.2.rN`
-git tag mints an immutable pin. `main` also publishes a convenience pair tag `:main-clusterio-<version>` (moves per
-rebuild). Custom/fork lines (see Branch model) publish under their branch name instead, e.g.
+Increment `.rN` for Docker changes and reset it to `r1` for a new Clusterio version.
+The release workflow creates the Git tags. Pushing a tag does not publish images.
+`main` also publishes a moving pair tag `:main-clusterio-<version>`.
+Custom/fork lines (see Branch model) publish under their branch name instead, e.g.
 `:factorio-2.2` + `:factorio-2.2-clusterio-<version>`.
 
 > **The images bundle no Factorio** (see the licensing note below). The host downloads the
@@ -112,13 +113,36 @@ With your own Compose file or `docker run`, pass `CLUSTERIO_IMAGE_TAG` into both
 as well as selecting the image tag. Docker cannot tell the entrypoint which alias you
 pulled. If the variable is absent, new seeds and client downloads use the `stable` game channel.
 
+### Promote a release
+
+Only [Promote release](.github/workflows/promote-release.yml) publishes production images.
+Before the first run, create the GitHub environments `approve-experimental` and
+`approve-stable` with required reviewers in **Settings → Environments**. Without required
+reviewers, the workflow may proceed through both approvals without waiting.
+
+1. Wait for the `main` build to pass and publish both images. Under **Actions → Promote
+   release → Run workflow**, select `main`, enter an unused revision such as `2.1.2.r8`
+   and a positive attempt number (default `1`). The commit defaults to the tip of `main`.
+   Both `:main` images must still name that commit when the preview is pinned.
+2. Approve `approve-experimental`. The workflow verifies the image revisions, pins both
+   digests as `:2.1.2.r8-exp.1`, moves `:experimental` and creates a GitHub pre-release.
+   Deploy the **immutable** preview tag on a test cluster for the soak. A later build
+   can move `:experimental` when `AUTO_PROMOTE_EXPERIMENTAL=true`.
+3. If testing fails, reject the stable approval. After a fix, use a new attempt number.
+   If testing passes, approve `approve-stable` in the same run. The workflow promotes
+   the two preview digests without rebuilding, verifies `:2.1.2.r8`, `:stable`, `:latest`
+   and `:2.1.2`, then creates the production tag and GitHub Release. Release notes
+   cover changes since the previous stable pin.
+
+A registry error stops the step immediately. Tags already written can remain in place.
+Inspect both images before retrying the failed job with the same inputs. Matching
+digests are safe to retry. An existing immutable pin with a different digest is refused.
+
 ### Branch model
 
-`main` is the default branch, built from the **`release`** target (npm `@clusterio/*` packages,
-pinned via `CLUSTERIO_VERSION`). Pushes to `main` publish `:main` and `:edge` (plus `:experimental`
-when repo variable `AUTO_PROMOTE_EXPERIMENTAL=true`). Promoted releases move `:stable`, `:latest`,
-and `:<version>` by digest via `.github/workflows/promote-release.yml` (two-button `approve-experimental`
-→ `approve-stable` promotion) or `.github/workflows/release-pin.yml`.
+`main` builds the `release` target from npm packages pinned by `CLUSTERIO_VERSION`.
+The build publishes the following development tags. Production aliases are reserved for
+[Promote release](#promote-a-release).
 
 | Branch | Build target | Published as |
 |--------|--------------|--------------|

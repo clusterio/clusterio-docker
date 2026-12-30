@@ -6,10 +6,12 @@ How to use clusterio-docker images in a downstream project.
 
 | Tag | Source | Use Case |
 |-----|--------|----------|
-| `latest` / `main` | Accepted main build of Clusterio **`2.1.2`** | Follow accepted changes |
-| `stable` | Same controller and host digests as the latest published production pin | Follow releases |
-| `2.1.2` | Same as `latest` — the bundled Clusterio version; **moves** on rebuild | Track a Clusterio version |
-| `2.1.2.rN` | An **immutable** revision pin (cut from a git tag; the same digest `main` had at that commit); `.rN` bumps for docker-layer fixes on the same Clusterio version | **Production — pin this** |
+| `main` / `edge` | Accepted main build of Clusterio **`2.1.2`** | Follow accepted changes |
+| `experimental` | Moving preview channel | Test a preview |
+| `2.1.2.rN-exp.M` | Immutable preview selected by the first approval | Test an exact candidate |
+| `latest` / `stable` | Same digests as the newest promoted production pin | Follow releases |
+| `2.1.2` | Most recent production promotion on this version | Track a Clusterio version |
+| `2.1.2.rN` | Immutable production pin promoted from the tested preview | **Production — pin this** |
 | `<branch>` | Built from fork branch `solarcloud7/clusterio:<branch>` on a **non-main branch push** (falls back to the fork's default branch, `master`). PRs into `main` and `main` build the `release` target. | `custom`/fork builds (a `factorio-*` line for a Factorio version the npm release does not support) |
 
 ```yaml
@@ -18,10 +20,8 @@ image: ghcr.io/clusterio/clusterio-docker-controller:stable
 image: ghcr.io/clusterio/clusterio-docker-host:stable
 ```
 
-> **Pin `:<version>.rN` for repeatable deployments.** `:latest`,
-> `:main`, `:stable` and `:<version>` are **moving** tags, so an
-> unpinned `docker compose up -d`/`pull` can change the running image (and its lineage)
-> under you. Only `:<version>.rN` is immutable. This repo's default `docker-compose.yml`
+> **Pin `:<version>.rN` for repeatable production deployments.** The other
+> production tags move when a new release is promoted. The default Compose file
 > uses `:latest` for zero-config first runs; override `CLUSTERIO_IMAGE_TAG=<version>.rN` in
 > `.env` for anything you depend on.
 

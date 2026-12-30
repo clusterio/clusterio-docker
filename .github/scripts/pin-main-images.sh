@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Gives verified images a new tag by digest, without building anything.
-# Run by .github/workflows/promote-release.yml and .github/workflows/release-pin.yml.
+# Run by .github/workflows/promote-release.yml after each approval.
 #
-#   pin-main-images.sh [--from <source-tag>] <pin-tag> <commit sha> <image>...
+#   pin-main-images.sh <experimental-pin> <commit sha> <image>...
+#   pin-main-images.sh --from <experimental-pin> <production-pin> <commit sha> <image>...
 #   pin-main-images.sh --promote-experimental <pin-tag> <commit sha> <image>...
 #   pin-main-images.sh --promote-stable       <pin-tag> <commit sha> <image>...
 #   pin-main-images.sh --promote-latest       <pin-tag> <commit sha> <image>...
@@ -58,6 +59,16 @@ is_pin_tag "$TAG" || {
 promote=false
 case "$mode" in
   pin)
+    if is_stable_pin "$TAG"; then
+      attempt=${SOURCE_TAG#"$TAG"-exp.}
+      if [[ "$SOURCE_TAG" != "$TAG-exp.$attempt" || ! "$attempt" =~ ^[1-9][0-9]*$ ]]; then
+        echo "::error::Production pin $TAG requires --from $TAG-exp.<N>." >&2
+        exit 2
+      fi
+    elif [[ "$SOURCE_TAG" != main ]]; then
+      echo "::error::An experimental pin must come from main." >&2
+      exit 2
+    fi
     ;;
   experimental)
     promote=true
@@ -141,7 +152,8 @@ for image in "$@"; do
   fi
   # --prefer-index=false makes this a copy of the manifest. Without it buildx wraps a
   # single image in a new index, and the tag would name a digest `main` never published.
-  docker buildx imagetools create --prefer-index=false --tag "$image:$TAG" "$image@$digest" >&2
+  docker buildx imagetools create --prefer-index=false --tag "$image:$TAG" "$image@$digest" >&2 \
+    || { echo "::error::Failed to promote $image@$digest to $image:$TAG." >&2; exit 1; }
   pinned=$(digest_of "$image:$TAG")
   [ "$pinned" = "$digest" ] \
     || { echo "::error::$image:$TAG names $pinned after tagging; expected $digest." >&2; exit 1; }

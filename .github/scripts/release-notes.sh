@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Prints the change notices a revision pin releases: every CHANGELOG.md entry added since
-# the previous pin. Run by .github/workflows/release-pin.yml in a checkout of the tagged
+# the previous stable pin. Run by .github/workflows/promote-release.yml in a checkout of the tagged
 # commit with full history and tags.
 #
 #   release-notes.sh <tag> <repository url>
 #
+# Ignore prereleases, including the experimental tag on HEAD.
 # The previous pin is the nearest <version>.r<N> tag in the tagged commit's history. New
 # entries are those above the one that was on top at that pin. It is found by its text, not
 # its date: two pins can fall on one day. When its text changed since, its place follows from
@@ -29,7 +30,7 @@ if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
   exit 1
 fi
 
-if PREVIOUS=$(git describe --tags --abbrev=0 --match '*.r[0-9]*' --exclude "$TAG" HEAD 2>/dev/null); then
+if PREVIOUS=$(git describe --tags --abbrev=0 --match '*.r[0-9]*' --exclude '*-*' --exclude "$TAG" HEAD 2>/dev/null); then
   BEFORE=$(git show "$PREVIOUS:CHANGELOG.md")
   LAST=$(sections 1 1 <<< "$BEFORE")
   NEW=0

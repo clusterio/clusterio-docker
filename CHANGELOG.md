@@ -20,7 +20,9 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   `approve-stable`) to soak an immutable experimental pin (`:2.1.2.rN-exp.M` /
   `:experimental`), then promote that exact verified digest to `:2.1.2.rN`, `:stable`,
   `:latest`, and `:2.1.2`. Set `CLUSTERIO_IMAGE_TAG=experimental` (or `main`) to follow
-  experimental builds; `:latest` now tracks promoted production releases.
+  experimental builds. Only **Promote release** publishes production images. Tag pushes
+  no longer publish. Configure required reviewers on both approval environments
+  before using this workflow. An image promotion error stops the run immediately.
 
 ## 2026-12-24
 

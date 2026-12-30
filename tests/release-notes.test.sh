@@ -25,12 +25,16 @@ lacks() { if grep -qF -- "$1" out; then fail "should not be there: $1"; fi; }
 echo "1: no earlier pin: the top entry"
 commit "2026-01-02|second" "2026-01-01|first"
 git tag 1.0.0-r9   # the retired hyphen scheme is not a revision pin
+git tag 1.0.0.r1-exp.1
 git tag 1.0.0.r1
 notes 1.0.0.r1 || fail "refused"
 has "- second"; lacks "- first"; has "top entry"
 
 echo "2: every entry since the previous pin, newest first"
 commit "2026-01-05|fifth" "2026-01-04|fourth" "2026-01-03|third" "2026-01-02|second" "2026-01-01|first"
+# A superseded preview and the approved attempt must both be ignored.
+git tag 1.0.0.r2-exp.1
+git tag 1.0.0.r2-exp.2
 git tag 1.0.0.r2
 notes 1.0.0.r2 || fail "refused"
 has "Changes since \`1.0.0.r1\`"; has "## 2026-01-05"; lacks "- second"; lacks "Format:"
@@ -64,6 +68,7 @@ has "[a](https://git.test/o/r/blob/2.0.0.r1/README.md#x-y) [b](https://git.test/
 echo "7: old entries were removed: no new entry is lost"
 commit "2026-01-09|ninth" "2026-01-08|eighth" "2026-01-07|seventh" \
   "2026-01-06|[a](README.md#x-y) [b](docs/b.md) [c](https://c.test/c.md) [d](#e)" "2026-01-05|same day, and more"
+git tag 2.0.0.r2-exp.1
 git tag 2.0.0.r2
 notes 2.0.0.r2 || fail "refused"
 [ "$(grep '^- ' out | tr -d '\n')" = "- ninth- eighth- seventh" ] || fail "wrong entries or order"

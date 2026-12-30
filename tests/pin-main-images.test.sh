@@ -175,8 +175,7 @@ extract_step() {
   awk -v id="$step" '
     $0 == "        id: " id { found=1 }
     found && /^        run: \|$/ { body=1; next }
-    body && /^        [^ ]/ { exit }
-    body && /^      - / { exit }
+    body && NF && !/^          / { exit }
     body { sub(/^          /,""); print }
   ' "$workflow" > "$WORK/step"
   [ -s "$WORK/step" ] || fail "missing $step step"
@@ -184,7 +183,7 @@ extract_step() {
 run_step() {
   extract_step "$1"
   grep -q 'pin-main-images.sh' "$WORK/step" || fail "missing $1 promotion"
-  (cd "$REPO_ROOT" && REGISTRY=registry.test CONTROLLER_IMAGE=x-controller HOST_IMAGE=x-host \
+  (cd "$REPO_ROOT" && GITHUB_EVENT_NAME=workflow_dispatch REGISTRY=registry.test CONTROLLER_IMAGE=x-controller HOST_IMAGE=x-host \
     TAG=9.9.9.r3 EXP_TAG=9.9.9.r3-exp.1 COMMIT="$A" GITHUB_STEP_SUMMARY="$WORK/summary" \
     bash -e "$WORK/step") > "$WORK/out" 2> "$WORK/err"
 }
@@ -210,6 +209,11 @@ echo "13: release dispatch requires main and two verified reviewer rules"
 extract_step verify_approvals
 cat > "$WORK/bin/gh" <<'SH'
 #!/bin/bash
+if [ "$1 $2" = "run list" ]; then
+  [[ "$*" == *"--workflow docker-build.yml --branch main --event push --commit $EXPECTED_COMMIT "* ]] || exit 1
+  echo "${BUILD_STATE-completed success}"
+  exit 0
+fi
 case "$2" in
   */approve-experimental) echo "$PREVIEW_REVIEWERS" ;;
   */approve-stable) [ "$STABLE_REVIEWERS" != missing ] || exit 1; echo "$STABLE_REVIEWERS" ;;
@@ -218,13 +222,87 @@ esac
 SH
 chmod +x "$WORK/bin/gh"
 verify_gates() {
-  GITHUB_REF="refs/heads/$1" GITHUB_REPOSITORY=test/repo PREVIEW_REVIEWERS="$2" STABLE_REVIEWERS="$3" \
+  GITHUB_EVENT_NAME="${4:-workflow_dispatch}" GITHUB_REF="refs/$1" GITHUB_REPOSITORY=test/repo PREVIEW_REVIEWERS="$2" STABLE_REVIEWERS="$3" \
     bash "$WORK/step" > "$WORK/out" 2> "$WORK/err"
 }
-if verify_gates other 1 1; then fail "allowed a dispatch off main"; fi
-if verify_gates main 0 1; then fail "missing preview reviewers accepted"; fi
-if verify_gates main 1 0; then fail "missing stable reviewers accepted"; fi
-if verify_gates main 1 missing; then fail "missing environment accepted"; fi
-verify_gates main 1 2 || fail "protected release refused"
+if verify_gates heads/other 1 1; then fail "allowed a dispatch off main"; fi
+if verify_gates heads/main 0 1; then fail "missing preview reviewers accepted"; fi
+if verify_gates heads/main 1 0; then fail "missing stable reviewers accepted"; fi
+if verify_gates heads/main 1 missing; then fail "missing environment accepted"; fi
+verify_gates heads/main 1 2 || fail "protected release refused"
+preview=tags/9.9.9.r3-exp.12
+if verify_gates "$preview" 1 1; then fail "manual dispatch on a tag"; fi
+if verify_gates heads/main 1 1 push; then fail "branch push accepted"; fi
+if verify_gates "$preview" 0 1 push; then fail "tag bypassed preview reviewers"; fi
+if verify_gates "$preview" 1 0 push; then fail "tag bypassed stable reviewers"; fi
+verify_gates "$preview" 1 1 push || fail "protected preview refused"
+
+echo "14: tag and manual runs resolve the same approved candidate, even if main advances"
+extract_step resolve
+# Keep all test commits and tags inside the disposable fixture, like release-notes.test.sh.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+mkdir "$WORK/fixture"
+cd "$WORK/fixture"
+git init -q -b main
+echo 'ARG CLUSTERIO_VERSION=9.9.9' > Dockerfile.host
+git add Dockerfile.host
+git commit -qm candidate
+candidate=$(git rev-parse HEAD)
+git tag -a 9.9.9.r3-exp.12 -m preview
+git tag 9.9.9.r3-exp.13
+git commit -q --allow-empty -m later
+tip=$(git rev-parse HEAD)
+git update-ref refs/remotes/origin/main "$tip"
+resolve() {
+  git checkout -q main || fail "fixture checkout failed"
+  : > "$WORK/outputs"
+  GITHUB_EVENT_NAME="$1" GITHUB_REF="refs/$2" GITHUB_SHA="$3" EXPECTED_COMMIT="$4" \
+    INPUT_TAG="${5:-}" INPUT_EXP="${6:-}" INPUT_COMMIT="${7:-}" \
+    GITHUB_OUTPUT="$WORK/outputs" GITHUB_STEP_SUMMARY="$WORK/summary" \
+    bash "$WORK/step" > "$WORK/out" 2> "$WORK/err"
+}
+resolve push "$preview" "$candidate" "$candidate" || fail "annotated preview refused"
+printf 'commit=%s\ntag=9.9.9.r3\nexp_tag=9.9.9.r3-exp.12\nclusterio_version=9.9.9\n' "$candidate" > "$WORK/expected"
+cmp "$WORK/expected" "$WORK/outputs" || fail "tag resolved to the wrong release"
+resolve workflow_dispatch heads/main "$tip" "$candidate" 9.9.9.r3 12 "$candidate" || fail "manual run refused"
+cmp "$WORK/expected" "$WORK/outputs" || fail "manual and tag runs differ"
+resolve push tags/9.9.9.r3-exp.13 "$candidate" "$candidate" || fail "lightweight preview refused"
+resolve workflow_dispatch heads/main "$tip" "$tip" 9.9.9.r4 1 || fail "manual default commit refused"
+grep -qx "commit=$tip" "$WORK/outputs" || fail "manual run missed the main tip"
+
+echo "15: malformed, changed, unrelated and unverified tags cannot reach approval"
+for name in 9.9.9.r3 9.9.9.r3-exp.0 9.9.9.r0-exp.1 9.9.9.r3-exp.01 9.9.9.r3-exp.1junk 8.8.8.r3-exp.1; do
+  git tag "$name" "$candidate"
+  if resolve push "tags/$name" "$candidate" "$candidate"; then fail "accepted $name"; fi
+done
+if resolve push "$preview" "$tip" "$tip"; then fail "accepted a moved tag"; fi
+if resolve push tags/9.9.9.r3-exp.99 "$tip" "$tip"; then fail "accepted a deleted tag"; fi
+git commit -q --allow-empty -m unmerged
+unmerged=$(git rev-parse HEAD)
+git tag 9.9.9.r4-exp.1
+if resolve push tags/9.9.9.r4-exp.1 "$unmerged" "$unmerged"; then fail "accepted unmerged commit"; fi
+grep -q 'not on main' "$WORK/out" || fail "missing ancestry check"
+for state in '' 'completed failure' 'in_progress '; do
+  if BUILD_STATE="$state" resolve push "$preview" "$candidate" "$candidate"; then fail "accepted CI state '$state'"; fi
+  [ ! -s "$WORK/outputs" ] || fail "unverified release produced outputs"
+done
+
+echo "16: a tag changed during approval stops before the first registry write"
+extract_step promote_experimental
+publish_preview() {
+  (cd "$REPO_ROOT" && GIT_DIR="$WORK/fixture/.git" GITHUB_EVENT_NAME=push \
+    REGISTRY=registry.test CONTROLLER_IMAGE=x-controller HOST_IMAGE=x-host \
+    EXP_TAG=9.9.9.r3-exp.12 COMMIT="$1" GITHUB_STEP_SUMMARY="$WORK/summary" \
+    bash "$WORK/step") > "$WORK/out" 2> "$WORK/err"
+}
+reset
+publish "$C" c1 "$candidate"; publish "$H" h1 "$candidate"
+git update-ref "refs/$preview" "$tip"
+if publish_preview "$candidate"; then fail "tag move during approval ignored"; fi
+[ "$(created)" = 0 ] || fail "registry changed before rechecking the tag"
+git update-ref "refs/$preview" "$candidate"
+publish_preview "$candidate" || fail "approved tag promotion failed"
+[ "$(created)" = 4 ] && [ "$(tag_of "$H:experimental")" = sha256:h1 ] || fail "bad preview tags"
 
 echo "PASS: pin-main-images"

@@ -32,8 +32,8 @@ README → "Branch model". Base PRs on `main`. A `factorio-<X.Y>` branch builds 
 target, for a Factorio version the npm release does not support.
 
 - **Pull requests into `main`** and **`main`** build the `release` target
-  (npm-published `@clusterio/*` packages, pinned via `CLUSTERIO_VERSION`). A revision pin
-  tag builds nothing: it tags the images `main` published for that commit.
+  (npm-published `@clusterio/*` packages, pinned via `CLUSTERIO_VERSION`). Experimental
+  tag pushes request approval to promote the images already published from `main`.
 - **Pull requests into `factorio-*` branches** build the `custom` target from the fork branch
   matching the PR's **base** — faithful to what the merge will publish (used when the npm release
   lags a new Factorio version). PR builds never push images.
@@ -46,9 +46,10 @@ target, for a Factorio version the npm release does not support.
 ## Releasing
 
 Merge a green PR into `main` and wait for the accepted images to publish to `:main`
-and `:edge`. Follow [Promote a release](README.md#promote-a-release) to approve the
+and `:edge`. Push a new experimental tag such as `2.1.2.r8-exp.1` or dispatch
+[Promote release](README.md#promote-a-release) manually from `main`. Approve the
 experimental pair, test it, and approve those digests for production. The workflow
-creates the Git tags. Increment `.rN` for Docker changes on the same Clusterio version.
+creates the production tag. Increment `.rN` for Docker changes on the same Clusterio version.
 
 ## Pull requests
 

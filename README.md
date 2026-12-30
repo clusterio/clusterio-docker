@@ -67,7 +67,8 @@ for reproducibility:
 | `:main` / `:edge` | newest accepted `main` build | moves on push to `main` |
 
 Increment `.rN` for Docker changes and reset it to `r1` for a new Clusterio version.
-The release workflow creates the Git tags. Pushing a tag does not publish images.
+Pushing an experimental Git tag requests approval. The workflow creates the production
+tag after stable approval. Pushing a production tag does not trigger a release.
 `main` also publishes a moving pair tag `:main-clusterio-<version>`.
 Custom/fork lines (see Branch model) publish under their branch name instead, e.g.
 `:factorio-2.2` + `:factorio-2.2-clusterio-<version>`.
@@ -118,17 +119,37 @@ pulled. If the variable is absent, new seeds and client downloads use the `stabl
 Only [Promote release](.github/workflows/promote-release.yml) publishes production images.
 Before the first run, create the GitHub environments `approve-experimental` and
 `approve-stable` with required reviewers in **Settings → Environments**. The workflow stops
-before publication if it cannot verify both reviewer rules.
+before publication if it cannot verify both reviewer rules. If you restrict deployment
+branches and tags, allow `main` and the experimental tag pattern on both environments.
 
-1. Wait for the `main` build to pass and publish both images. Under **Actions → Promote
-   release → Run workflow**, select `main`, enter an unused revision such as `2.1.2.r8`
-   and a positive attempt number (default `1`). The commit defaults to the tip of `main`.
-   Both `:main` images must still name that commit when the preview is pinned.
-2. Approve `approve-experimental`. The workflow verifies the image revisions, pins both
+Wait for the `main` build to pass and publish both images. Start **one** run using either method.
+
+- **Push a new experimental tag** on the verified commit. For example, if the current
+  `origin/main` is the build you tested, run
+
+  ```sh
+  git fetch origin main
+  git tag 2.1.2.r8-exp.1 origin/main
+  git push origin refs/tags/2.1.2.r8-exp.1
+  ```
+
+  Lightweight and annotated tags both work. Use `<version>.r<N>-exp.<M>` with a
+  positive revision and attempt number. The example requests attempt `1` for
+  `2.1.2.r8`. Create a new attempt instead of moving a tag. The tagged commit must
+  contain the tag trigger and belong to the history of `main`.
+- **Dispatch manually** under **Actions → Promote release → Run workflow**. Select
+  `main`, enter an unused revision such as `2.1.2.r8` and a positive attempt number
+  (default `1`). The commit defaults to the tip of `main`. Equivalently, run
+  `gh workflow run promote-release.yml --ref main -f tag=2.1.2.r8 -f exp_number=1`.
+
+Both paths require the same two approvals. Both `:main` images must still name the
+selected commit when the preview is pinned.
+
+1. Approve `approve-experimental`. The workflow verifies the image revisions, pins both
    digests as `:2.1.2.r8-exp.1`, moves `:experimental` and creates a GitHub pre-release.
    Deploy the **immutable** preview tag on a test cluster for the soak. A later build
    can move `:experimental` when `AUTO_PROMOTE_EXPERIMENTAL=true`.
-3. If testing fails, reject the stable approval. After a fix, use a new attempt number.
+2. If testing fails, reject the stable approval. After a fix, use a new attempt number.
    If testing passes, approve `approve-stable` in the same run. The workflow promotes
    the two preview digests without rebuilding, verifies `:2.1.2.r8`, `:stable`, `:latest`
    and `:2.1.2`, then creates the production tag and GitHub Release. Release notes

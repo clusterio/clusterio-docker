@@ -129,6 +129,7 @@ COPY scripts/export-host-lib.sh scripts/instance-config.cjs /scripts/
 COPY --chmod=755 scripts/seed-instances.sh /scripts/seed-instances.sh
 COPY --chmod=755 scripts/regenerate-export-data.sh /scripts/regenerate-export-data.sh
 COPY scripts/patches/disable-immutable-cache.js /scripts/patches/disable-immutable-cache.js
+COPY scripts/patches/dev-web-manifest-reload.js /scripts/patches/dev-web-manifest-reload.js
 COPY --chmod=755 scripts/controller-entrypoint.sh /controller-entrypoint.sh
 
 # Honest readiness (#20): HTTP up AND the entrypoint has everything ready that a host needs:

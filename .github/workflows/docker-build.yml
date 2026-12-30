@@ -71,6 +71,9 @@ jobs:
       - name: Bundled plugin selection
         run: node --test tests/*.test.cjs
 
+      - name: External plugin install modes and duplicate @clusterio guard
+        run: bash tests/install-external-plugins.test.sh
+
       - name: Seed mods — highest numeric version per name
         run: bash tests/seed-mod-versions.test.sh
 

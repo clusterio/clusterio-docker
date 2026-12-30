@@ -173,11 +173,25 @@ if [ "${CONTROLLER_STATIC_CACHE_MODE:-revalidate}" != "immutable" ]; then
   node /scripts/patches/disable-immutable-cache.js
 fi
 
+# Opt-in dev web-manifest reload: refreshes each plugin's dist/web/manifest.json
+# on /api/plugins so bind-mounted plugin UI rebuilds take effect on browser refresh
+# without restarting the controller. Safe no-op once upstream core supports this.
+if [ "${CLUSTERIO_DEV_WEB_RELOAD:-false}" = "true" ]; then
+  node /scripts/patches/dev-web-manifest-reload.js
+fi
+
 /scripts/run-pre-start.sh controller "$CONFIG_PATH"
 
 # Start controller in background. Run the bin directly, not via npx: npm exec does not
 # forward SIGTERM, so the controller would be killed without saving its data.
-gosu clusterio /clusterio/node_modules/.bin/clusteriocontroller run --config "$CONFIG_PATH" &
+# When CLUSTERIO_CAN_RESTART=true (used with Docker restart policies), Clusterio enables
+# its built-in controller restart API/UI button and exits non-zero on restart so Docker
+# brings it right back up.
+CONTROLLER_RUN_ARGS=(run --config "$CONFIG_PATH")
+if [ "${CLUSTERIO_CAN_RESTART:-false}" = "true" ]; then
+  CONTROLLER_RUN_ARGS+=(--can-restart)
+fi
+gosu clusterio /clusterio/node_modules/.bin/clusteriocontroller "${CONTROLLER_RUN_ARGS[@]}" &
 CONTROLLER_PID=$!
 
 # Forward signals to the controller process for graceful shutdown

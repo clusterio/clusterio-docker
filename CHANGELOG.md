@@ -11,6 +11,17 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-30
+
+- **Faster local plugin development (opt-in).** Set `CLUSTERIO_CAN_RESTART=true` to pass
+  `--can-restart` to the controller and host so Clusterio's built-in restart commands work
+  inside Docker. Set `EXTERNAL_PLUGINS_INSTALL_MODE=auto` (or `skip` for pre-built `:ro`
+  bind mounts) to avoid repeating `npm install` on unchanged external plugins while still
+  removing duplicate `node_modules/@clusterio` copies. Set `CLUSTERIO_DEV_WEB_RELOAD=true`
+  on the controller to refresh each plugin's `dist/web/manifest.json` on `/api/plugins`
+  without restarting the controller. See `docker-compose.plugins-dev.yml.example` and
+  `tools/dev-reload.ps1`. Existing defaults are unchanged.
+
 ## 2026-12-24
 
 - **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to

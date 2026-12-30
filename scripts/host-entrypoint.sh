@@ -291,4 +291,8 @@ CHECK_CONTROLLER_URL=${EFFECTIVE_CONFIG#*$'\n'}
 connection_check &
 # Run the bin directly, not via npx: npm exec does not forward SIGTERM, so the host
 # (and its Factorio servers) would be killed without stopping and saving instances.
-exec gosu clusterio /clusterio/node_modules/.bin/clusteriohost run --config "$CONFIG_PATH"
+HOST_RUN_ARGS=(run --config "$CONFIG_PATH")
+if [ "${CLUSTERIO_CAN_RESTART:-false}" = "true" ]; then
+    HOST_RUN_ARGS+=(--can-restart)
+fi
+exec gosu clusterio /clusterio/node_modules/.bin/clusteriohost "${HOST_RUN_ARGS[@]}"

@@ -10,6 +10,7 @@ bash tests/regenerate-export-guard.test.sh
 bash tests/pin-main-images.test.sh
 bash tests/release-notes.test.sh
 bash tests/install-external-plugins.test.sh
+bash tests/seed-controller-config.test.sh
 node --test tests/*.test.cjs
 ```
 
@@ -25,6 +26,8 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Which `CHANGELOG.md` entries the GitHub Release of a revision pin lists |
 | `install-external-plugins.test.sh` | `scripts/install-plugins.sh` | `EXTERNAL_PLUGINS_INSTALL_MODE` (`always`, `auto`, `skip`, invalid refusal) and duplicate `node_modules/@clusterio` removal across all modes |
 | `dev-web-manifest-reload.test.cjs` | `scripts/patches/dev-web-manifest-reload.js` | Live `dist/web/manifest.json` refresh on `/api/plugins`, mid-write JSON resilience, idempotency, and safe no-op when upstream changes |
+| `controller-config.test.cjs` | `scripts/controller-config.cjs` | Seeded `config.json` and `plugins/*.json` discovery, `*.example.json` skipping, `${ENV_VAR}` expansion, protected field filtering, and NUL-delimited CLI output |
+| `seed-controller-config.test.sh` | `scripts/seed-controller-config.sh` | Applies seeded plugin settings via `clusteriocontroller config set`, keeps secret values out of logs, and fails loudly on rejected fields |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
 | `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |

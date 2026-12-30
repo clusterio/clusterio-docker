@@ -17,6 +17,9 @@
 #   - EXTERNAL_PLUGINS_INSTALL_MODE=auto Skips redundant `npm install` on restarts when a
 #                                       mounted plugin's package.json is unchanged (or set
 #                                       `skip` for read-only `:ro` pre-built bind mounts).
+#   - CLUSTERIO_RESEED_CONTROLLER_CONFIG=true  Re-applies seed-data/controller/config.json and
+#                                       seed-data/controller/plugins/*.json on every boot for
+#                                       repeatable test runs (default false: first run only).
 # ============================================================================
 
 services:
@@ -25,6 +28,7 @@ services:
       - CLUSTERIO_CAN_RESTART=true
       - CLUSTERIO_DEV_WEB_RELOAD=true
       - EXTERNAL_PLUGINS_INSTALL_MODE=auto
+      # - CLUSTERIO_RESEED_CONTROLLER_CONFIG=true
     volumes:
       # Mount each local plugin checkout into /clusterio/external_plugins/<plugin_dir>:
       # - ../chat_relay:/clusterio/external_plugins/chat_relay

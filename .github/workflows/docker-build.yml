@@ -74,6 +74,9 @@ jobs:
       - name: External plugin install modes and duplicate @clusterio guard
         run: bash tests/install-external-plugins.test.sh
 
+      - name: Controller and plugin config seeding
+        run: bash tests/seed-controller-config.test.sh
+
       - name: Seed mods — highest numeric version per name
         run: bash tests/seed-mod-versions.test.sh
 

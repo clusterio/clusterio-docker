@@ -115,6 +115,11 @@ if [ "$FIRST_RUN" = true ]; then
     gosu clusterio npx clusteriocontroller --log-level error config set controller.factorio_token "$FACTORIO_TOKEN" --config "$SETUP_CONFIG"
   fi
 
+  # Seed controller and plugin settings (seed-data/controller/config.json and
+  # seed-data/controller/plugins/*.json) before bootstrap/startup so plugins
+  # receive their initial config on the very first boot.
+  /scripts/seed-controller-config.sh "$SEED_DATA_DIR/controller" "$SETUP_CONFIG"
+
   # --- Bootstrap (must run BEFORE controller starts) ---
   # These commands modify database files on disk. The controller loads them
   # into memory at startup, so they must be written before `controller run`.
@@ -149,6 +154,10 @@ if [ "$FIRST_RUN" = true ]; then
 
   # The setup is complete: from here on this is not a first run any more.
   mv "$SETUP_CONFIG" "$CONFIG_PATH"
+elif [ "${CLUSTERIO_RESEED_CONTROLLER_CONFIG:-false}" = "true" ]; then
+  # Opt-in re-application of seeded controller/plugin settings on existing volumes
+  # (useful for repeatable automated tests without wiping saves, users, or tokens).
+  /scripts/seed-controller-config.sh "$SEED_DATA_DIR/controller" "$CONFIG_PATH"
 fi
 
 # Log retention is applied at startup and hourly. Verify the setting before starting

@@ -21,6 +21,11 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   on the controller to refresh each plugin's `dist/web/manifest.json` on `/api/plugins`
   without restarting the controller. See `docker-compose.plugins-dev.yml.example` and
   `tools/dev-reload.ps1`. Existing defaults are unchanged.
+- **Seed controller and plugin settings.** Drop JSON files into
+  `seed-data/controller/config.json` or `seed-data/controller/plugins/*.json` (skipping
+  `*.example.json`) to apply plugin settings before the first controller start, with
+  secret-safe `${ENV_VAR}` expansion. Set `CLUSTERIO_RESEED_CONTROLLER_CONFIG=true` to
+  re-apply seeded settings on subsequent boots for repeatable tests.
 
 ## 2026-12-24
 

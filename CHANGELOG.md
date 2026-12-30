@@ -13,6 +13,13 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2026-12-30
 
+- **Start Promote release with an experimental tag.** Push a new tag such as
+  `2.1.2.r8-exp.1` on a verified `main` commit, or dispatch manually from `main`.
+  Both paths require experimental and stable approval. A production tag push
+  does not start a release. See [Promote a release](README.md#promote-a-release).
+
+## 2026-12-30
+
 - **Controlled experimental → stable release tracks.** Pushes to `main` now publish
   `:main` and `:edge` (plus `:experimental` when repo variable
   `AUTO_PROMOTE_EXPERIMENTAL=true`) without overwriting `:latest` or `:2.1.2`.

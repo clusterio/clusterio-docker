@@ -22,7 +22,7 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `seed-mod-versions.test.sh` | `scripts/seed-mods.sh` | The mod pack gets the numerically highest version of each seed mod, and none of a mod with a zip that could not be uploaded; what is reported when an upload, the mod pack or the change to it fails |
 | `default-mod-pack.test.sh` | `scripts/default-mod-pack.sh` | A mod pack is created only when the controller lists none of that name; what is reported when it can't be found, created or set |
 | `regenerate-export-guard.test.sh` | `scripts/regenerate-export-data.sh` | A headless host is refused unless `--allow-headless` is given; a failed lookup is refused too |
-| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh` | Experimental and production pins, digest checks, refusal of direct production pins, workflow failure propagation and retries |
+| `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh`, `promote-release.yml` | Manual and tag requests, reviewer checks, commit and build validation, digest checks, refusal of direct production pins, workflow failure propagation and retries |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Changes since the previous stable pin, ignoring experimental tags |
 | `install-external-plugins.test.sh` | `scripts/install-plugins.sh` | `EXTERNAL_PLUGINS_INSTALL_MODE` (`always`, `auto`, `skip`, invalid refusal) and duplicate `node_modules/@clusterio` removal across all modes |
 | `dev-web-manifest-reload.test.cjs` | `scripts/patches/dev-web-manifest-reload.js` | Live `dist/web/manifest.json` refresh on `/api/plugins`, mid-write JSON resilience, idempotency, and safe no-op when upstream changes |

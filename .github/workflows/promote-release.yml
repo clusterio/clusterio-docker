@@ -13,6 +13,9 @@ name: Promote release (experimental → stable)
 # Configure GitHub Environments `approve-experimental` and `approve-stable` with
 # required reviewers in repository Settings → Environments to gate each button.
 on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+.r[0-9]+-exp.[0-9]+'
   workflow_dispatch:
     inputs:
       tag:
@@ -37,6 +40,8 @@ env:
 
 jobs:
   prepare:
+    # Only a new tag can request a preview. Ignore tag moves and deletions.
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted && !github.event.forced)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -55,7 +60,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Run Promote release from main."; exit 1; }
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            workflow_dispatch:refs/heads/main|push:refs/tags/*) ;;
+            *) echo "::error::Dispatch from main or push an experimental tag."; exit 1 ;;
+          esac
           for gate in approve-experimental approve-stable; do
             if ! reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/$gate" \
                 --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length') \
@@ -81,7 +89,22 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          COMMIT="${INPUT_COMMIT:-$(git rev-parse HEAD)}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF" =~ ^refs/tags/([0-9]+\.[0-9]+\.[0-9]+\.r[1-9][0-9]*)-exp\.([1-9][0-9]*)$ ]]; then
+              INPUT_TAG=${BASH_REMATCH[1]}
+              INPUT_EXP=${BASH_REMATCH[2]}
+            else
+              echo "::error::Expected an experimental tag like 2.1.2.r8-exp.1."
+              exit 1
+            fi
+            # Resolve annotated and lightweight tags to the pushed commit. Never
+            # substitute the checkout's main tip if the tag has moved or vanished.
+            COMMIT=$(git rev-parse --verify "$GITHUB_SHA^{commit}")
+            [[ "$(git rev-parse --verify "$GITHUB_REF^{commit}")" == "$COMMIT" ]] \
+              || { echo "::error::Experimental tag changed after the push."; exit 1; }
+          else
+            COMMIT="${INPUT_COMMIT:-$(git rev-parse HEAD)}"
+          fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Expected a full commit SHA."; exit 1; }
           git merge-base --is-ancestor "$COMMIT" origin/main \
             || { echo "::error::Commit $COMMIT is not on main."; exit 1; }
@@ -101,10 +124,9 @@ jobs:
               exit 1
             fi
           done
-          RUN=$(gh run list --workflow docker-build.yml --branch main --event push --commit "$COMMIT" \
-            --limit 1 --json databaseId,status,conclusion --jq '.[0] // empty')
-          [ -n "$RUN" ] || { echo "::error::No main docker-build.yml run found for $COMMIT."; exit 1; }
-          STATE=$(printf '%s' "$RUN" | jq -r '.status + " " + (.conclusion // "")')
+          STATE=$(gh run list --workflow docker-build.yml --branch main --event push --commit "$COMMIT" \
+            --limit 1 --json status,conclusion --jq '.[0] | select(. != null) | .status + " " + (.conclusion // "")')
+          [ -n "$STATE" ] || { echo "::error::No main docker-build.yml run found for $COMMIT."; exit 1; }
           [ "$STATE" = "completed success" ] \
             || { echo "::error::Main docker-build.yml run for $COMMIT is '$STATE' (must be 'completed success')."; exit 1; }
 
@@ -156,6 +178,10 @@ jobs:
           COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && [[ "$(git rev-parse --verify "refs/tags/$EXP_TAG^{commit}")" != "$COMMIT" ]]; then
+            echo "::error::Experimental tag changed during approval."
+            exit 1
+          fi
           bash .github/scripts/pin-main-images.sh "$EXP_TAG" "$COMMIT" \
             "${REGISTRY}/${CONTROLLER_IMAGE}" "${REGISTRY}/${HOST_IMAGE}" | tee -a "$GITHUB_STEP_SUMMARY"
           bash .github/scripts/pin-main-images.sh --promote-experimental "$EXP_TAG" "$COMMIT" \

@@ -121,6 +121,7 @@ COPY scripts/clusterio-packages.cjs scripts/install-npm-plugins.cjs scripts/veri
 RUN mkdir -p /etc/clusterio/pre-start.d /clusterio/logs /clusterio/mods /clusterio/static \
     && chown clusterio:clusterio /clusterio/logs /clusterio/mods /clusterio/static
 COPY --chmod=755 scripts/stream-logs.sh /scripts/stream-logs.sh
+COPY --chmod=755 scripts/check-storage.sh /scripts/check-storage.sh
 COPY --chmod=755 scripts/install-plugins.sh /scripts/install-plugins.sh
 COPY --chmod=755 scripts/seed-mods.sh /scripts/seed-mods.sh
 COPY scripts/default-mod-pack.sh /scripts/default-mod-pack.sh

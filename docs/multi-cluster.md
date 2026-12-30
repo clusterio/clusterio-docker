@@ -9,7 +9,7 @@ it; parametrize all four per cluster.
 |---|---|---|
 | **Host ports** | Controller UI + game UDP ranges bind host-side | `CONTROLLER_HTTP_PORT`, `HOST1_PORTS`, `HOST2_PORTS` (`.env`) |
 | **Container names** | `container_name:` is global to the Docker host | Edit compose service `container_name`/`hostname` per cluster — but keep hostnames matching the `clusterio-host-N` pattern **inside** each compose network (token auto-loading depends on it) |
-| **External volumes** | `external: true` names are global — two clusters sharing `factorio-client` will clobber each other's client install (a 2.0 cluster refreshing a 2.1 cluster's client, or vice versa) | `FACTORIO_CLIENT_VOLUME` (`.env`) |
+| **External volumes** | `external: true` names are global — two clusters sharing `factorio-client` will clobber each other's client install | `FACTORIO_CLIENT_VOLUME` (`.env`) |
 | **Compose project name** | Non-external volumes/networks are prefixed by project (directory) name — two checkouts in same-named dirs share them | `COMPOSE_PROJECT_NAME` or distinct directory names |
 
 ## Worked example (two clusters, one Docker host)
@@ -29,6 +29,9 @@ HOST1_PORTS=34300-34309
 HOST2_PORTS=34400-34409
 FACTORIO_CLIENT_VOLUME=factorio-client-21
 ```
+
+Set `CONTROLLER_HTTP_PORT` before the cluster's first start. The controller saves it then, and a
+later change does not reach it (README, "Settings that count only on the first start").
 
 > **Direct Connect gotcha**: the game client connects to the **host-side** port
 > (`localhost:34300` for cluster B above) — not the container-internal 34100, which may belong

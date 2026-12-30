@@ -8,7 +8,7 @@
 # Pin a specific image build by setting CLUSTERIO_IMAGE_TAG in .env — for
 # production prefer the newest immutable revision pin (2.1.2.r<N>, listed at
 # https://github.com/clusterio/clusterio-docker/releases); the
-# moving tags (:latest, :2.1.2) are rebuilt in place.
+# moving tags include :latest (accepted main) and :stable (published releases).
 #
 # To add more hosts:
 #   1. Increment HOST_COUNT in controller environment, then recreate the
@@ -18,9 +18,9 @@
 #      - Service name: clusterio-host-N (N = host number)
 #      - container_name & hostname: clusterio-host-N
 #      - HOST_NAME: clusterio-host-N (MUST match for auto-token loading)
-#      - Ports: 34N00-34N09:34N00-34N09/udp
-#      - Volumes: host-N-data, host-N-factorio
-#   3. Add the host-N-data and host-N-factorio volumes at the bottom
+#      - Ports: 34N00-34N09:34N00-34N09/udp (ten games; open more for more)
+#      - Volumes: host-N-data, host-N-logs, host-N-factorio
+#   3. Add the host-N-data, host-N-logs and host-N-factorio volumes at the bottom
 #   4. Include the seed-mods mount: ./seed-data/mods:/clusterio/seed-mods:ro
 #
 # IMPORTANT: Host names MUST follow the pattern "clusterio-host-N" for
@@ -57,7 +57,7 @@ services:
       - "${CONTROLLER_HTTP_PORT:-8080}:${CONTROLLER_HTTP_PORT:-8080}"
     volumes:
       - controller-data:/clusterio/data
-      # Existing installs: migrate these directories before recreating (docs/consumer-integration.md).
+      # Keep these mounts when recreating the controller (docs/consumer-integration.md).
       - controller-mods:/clusterio/mods
       - controller-static:/clusterio/static
       - controller-logs:/clusterio/logs
@@ -65,19 +65,24 @@ services:
       - ./seed-data:/clusterio/seed-data:ro         # Seed instances on first run
       # - ./plugins:/clusterio/external_plugins  # Uncomment for external plugins
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
       - HOST_COUNT=${HOST_COUNT:-2}
-      - EXPORT_HOST=${EXPORT_HOST:-1}
+      - EXPORT_HOST=${EXPORT_HOST-1}   # without the colon: an empty value in .env means no export
       - DEFAULT_MOD_PACK=${DEFAULT_MOD_PACK:-Space Age 2.1}
     networks:
       - clusterio-net
     restart: unless-stopped
     stop_grace_period: 30s
+    # Healthy as soon as the controller answers. The image's own check also waits for the seed
+    # mods to be uploaded; with many or large ones that can take longer than Compose waits
+    # before it gives up on the hosts.
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:${CONTROLLER_HTTP_PORT:-8080}/"]
       interval: 10s
       timeout: 3s
       retries: 6
-      start_period: 30s
+      start_period: 90s   # plugins are installed before the controller answers
 
   # -------------------------------------------------------------------------
   # Host 1 - Port range 34100-34199 - Full game client (graphical asset export)
@@ -89,6 +94,8 @@ services:
     container_name: clusterio-host-1
     hostname: clusterio-host-1
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
       - HOST_NAME=clusterio-host-1
     ports:
       # Host-side publishing is parametrized for multi-cluster machines
@@ -110,6 +117,8 @@ services:
     container_name: clusterio-host-2
     hostname: clusterio-host-2
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
       - HOST_NAME=clusterio-host-2
       - SKIP_CLIENT=true
     ports:

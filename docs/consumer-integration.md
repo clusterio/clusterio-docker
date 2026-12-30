@@ -6,44 +6,45 @@ How to use clusterio-docker images in a downstream project.
 
 | Tag | Source | Use Case |
 |-----|--------|----------|
-| `latest` / `main` | npm registry (`@clusterio/*`), pinned to **`2.1.2`** — **moves** as the docker layer rebuilds | Stable, published Clusterio (newest) |
+| `latest` / `main` | Accepted main build of Clusterio **`2.1.2`** | Follow accepted changes |
+| `stable` | Same controller and host digests as the latest published production pin | Follow releases |
 | `2.1.2` | Same as `latest` — the bundled Clusterio version; **moves** on rebuild | Track a Clusterio version |
 | `2.1.2.rN` | An **immutable** revision pin (cut from a git tag; the same digest `main` had at that commit); `.rN` bumps for docker-layer fixes on the same Clusterio version | **Production — pin this** |
 | `<branch>` | Built from fork branch `solarcloud7/clusterio:<branch>` on a **non-main branch push** (falls back to the fork's default branch, `master`). PRs into `main` and `main` build the `release` target. | `custom`/fork builds (a `factorio-*` line for a Factorio version the npm release does not support) |
 
 ```yaml
 # Example: pull the stable images
-image: ghcr.io/clusterio/clusterio-docker-controller:latest
-image: ghcr.io/clusterio/clusterio-docker-host:latest
+image: ghcr.io/clusterio/clusterio-docker-controller:stable
+image: ghcr.io/clusterio/clusterio-docker-host:stable
 ```
 
-> **Production: pin `:<version>.rN`, not `:latest` or the bare version.** `:latest`,
-> `:main`, and `:<version>` are **moving** tags — a rebuild replaces them in place, so an
+> **Pin `:<version>.rN` for repeatable deployments.** `:latest`,
+> `:main`, `:stable` and `:<version>` are **moving** tags, so an
 > unpinned `docker compose up -d`/`pull` can change the running image (and its lineage)
 > under you. Only `:<version>.rN` is immutable. This repo's default `docker-compose.yml`
 > uses `:latest` for zero-config first runs; override `CLUSTERIO_IMAGE_TAG=<version>.rN` in
 > `.env` for anything you depend on.
 
-> **Pins under `ghcr.io/solarcloud7/`:** images publish as
-> `ghcr.io/clusterio/clusterio-docker-{controller,host}`. Nothing is published to
-> `ghcr.io/solarcloud7/clusterio-docker-*`; `2.0.3.r1` is the last pin there. Switch the image
-> name when you move to `:2.0.3.r2` or later.
+**Supported baseline.** Use Clusterio 2.1.1 or newer for the controller and every host.
 
-> **Migrating off `:1` / `:1.x` / `:1.x.y` tags:** those tags receive **no** updates.
-> Re-pin to `:<version>.rN`, the newest one in
-> [Releases](https://github.com/clusterio/clusterio-docker/releases).
-
-> **Migrating off `:2.0.0-alpha.27-r1` .. `-r4` (hyphen scheme):** these tags receive no
-> updates, and no `-rN` (hyphen) tags are cut. Re-pin to a `.rN` (dot) tag.
+The [release track](../README.md#choose-a-release-track) also supplies the default for new seed
+games and the downloaded client. Pass the same `CLUSTERIO_IMAGE_TAG` to each container.
+Override it for the game alone with `FACTORIO_VERSION`. Existing games retain their settings.
+The images require host pairing and JSON output from `clusterioctl`. Upgrades from earlier
+versions are unsupported.
 
 > **Note:** Image names include `-docker-` (derived from the repo name `clusterio-docker`).
 
 ## Compose Setup
 
+This example runs one host. It mounts only the first host's seed folder so the repository's
+second example game stays on disk without holding up seeding. For another host, add its
+service and matching seed mount, then increase `HOST_COUNT` before the first start.
+
 ```yaml
 services:
   clusterio-controller:
-    image: ghcr.io/clusterio/clusterio-docker-controller:latest
+    image: ghcr.io/clusterio/clusterio-docker-controller:${CLUSTERIO_IMAGE_TAG:-latest}
     hostname: clusterio-controller          # MUST stay as-is (hosts connect to this)
     ports:
       - "8080:8080"
@@ -53,33 +54,45 @@ services:
       - controller-static:/clusterio/static
       - controller-logs:/clusterio/logs
       - shared-tokens:/clusterio/tokens
-      - ./seed-data:/clusterio/seed-data:ro
+      - ./seed-data/controller/database:/clusterio/seed-data/controller/database:ro
+      - ./seed-data/mods:/clusterio/seed-data/mods:ro
+      - ./seed-data/hosts/clusterio-host-1:/clusterio/seed-data/hosts/clusterio-host-1:ro
       # External plugins — MUST be read-write (npm install runs inside):
       - ./plugins:/clusterio/external_plugins
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
       - INIT_CLUSTERIO_ADMIN=your_username  # Required on first run
       - HOST_COUNT=1                        # Hosts clusterio-host-1..N the controller issues tokens for
       - EXPORT_HOST=1                       # N of the clusterio-host-N with the game client (0 = skip)
       - DEFAULT_MOD_PACK=Space Age 2.1
+    restart: unless-stopped
+    stop_grace_period: 30s                  # Time to save its database; Docker's default is 10s
 
   clusterio-host-1:
-    image: ghcr.io/clusterio/clusterio-docker-host:latest
+    image: ghcr.io/clusterio/clusterio-docker-host:${CLUSTERIO_IMAGE_TAG:-latest}
     hostname: clusterio-host-1              # MUST follow clusterio-host-N pattern
     depends_on:
       clusterio-controller:
-        condition: service_healthy
+        condition: service_healthy          # Ready for hosts; its seeded instances follow once they connect
     volumes:
       - host-1-data:/clusterio/data
+      - host-1-factorio:/opt/factorio               # Headless Factorio that Clusterio downloads
       - shared-tokens:/clusterio/tokens:ro
       - factorio-client:/opt/factorio-client        # Persists downloaded game client
       - ./seed-data/mods:/clusterio/seed-mods:ro    # Pre-cache mods on host
       - ./plugins:/clusterio/external_plugins       # Must be read-write
     environment:
+      - CLUSTERIO_IMAGE_TAG=${CLUSTERIO_IMAGE_TAG:-latest}
+      - FACTORIO_VERSION=${FACTORIO_VERSION:-}
+      - FACTORIO_CLIENT_TAG=${FACTORIO_CLIENT_TAG:-}
       - HOST_NAME=clusterio-host-1
       - FACTORIO_USERNAME=${FACTORIO_USERNAME}       # Triggers runtime client download
       - FACTORIO_TOKEN=${FACTORIO_TOKEN}
     ports:
       - "34100-34109:34100-34109/udp"
+    restart: unless-stopped
+    stop_grace_period: 120s                 # A host saves every game before it stops
 
 volumes:
   controller-data:
@@ -87,10 +100,32 @@ volumes:
   controller-static:
   controller-logs:
   host-1-data:
+  host-1-factorio:
   shared-tokens:
   factorio-client:
     external: true    # Survives `docker compose down -v`
 ```
+
+### What "healthy" means
+
+| Container | Healthy when |
+|---|---|
+| Controller | It answers, and host tokens, the default mod pack and the seed mods are in place. It does **not** mean that the seeded instances exist: they are created after their hosts have connected. `Seeding complete.` in its log and `/clusterio/data/.seed-complete` mark that |
+| Controller in this repository's `docker-compose.yml` | It answers. That file has a `healthcheck` of its own, so that hosts do not wait for the mod uploads |
+| Host | The controller has reported it as connected since the container started. Without the shared tokens volume: its process runs |
+
+To wait for the seeded instances after a first `docker compose up -d`, in PowerShell or bash:
+
+```bash
+docker compose exec -T clusterio-controller timeout 1800 sh -c 'until [ -e /clusterio/data/.seed-complete ]; do sleep 2; done'
+```
+
+Exit code 0 means that the first setup is complete. 124 means that it was not within 1800
+seconds: something in `seed-data` failed or a host did not connect, and the controller's log says
+what. The file stays, so on later starts the command returns at once.
+
+A healthy host does not mean that its instances run. Ask for one with
+`clusterioctl instance list`.
 
 ## Automatic Asset Export (export-data)
 
@@ -157,11 +192,10 @@ plugins/
     └── info.js
 ```
 
-Plugins must target the Clusterio 2.0 plugin API: ES modules (`"type": "module"`), entrypoint
+Plugins must target the Clusterio 2.1 plugin API. Use ES modules (`"type": "module"`), entrypoint
 paths with the `.js` extension in the plugin declaration, and default-function entrypoints
 (class exports still load with a deprecation warning). A CommonJS plugin only registers if
-its `plugin` export is detectable from the source (`module.exports = { plugin }`). See
-upstream's [migration guide](https://github.com/clusterio/clusterio/blob/v2.0.1/docs/devs/plugin-migration-to-2.0.md).
+its `plugin` export is detectable from the source (`module.exports = { plugin }`).
 
 Clusterio 2.1 adds: web modules built with Vite (`clusterioPlugin` from
 `@clusterio/web_ui/vite.mjs`; a webpack-built web module is rejected, while its controller, host and
@@ -207,7 +241,7 @@ seed-data/
 |-----------|-----|
 | Controller hostname must be `clusterio-controller` | Hosts default `CONTROLLER_URL` to `http://clusterio-controller:8080/` |
 | Host hostnames must follow `clusterio-host-N` | The token file is named after the host (`clusterio-host-N.token`), and the controller issues files for N in 1..`HOST_COUNT` only |
-| Host ids are not N | The controller assigns them (at random on new clusters; hosts upgraded from 2.0.3 keep theirs) and the host takes its id from its token. Host names are not unique in Clusterio 2.1: address hosts by id in scripts, by name only when one host has it |
+| Host ids are not N | The controller assigns them and the host takes its id from its token. Host names are not unique in Clusterio 2.1: address hosts by id in scripts, by name only when one host has it |
 | External plugins mount must be **read-write** | `npm install` runs inside each plugin directory |
 | A host without the game client needs a volume at `/opt/factorio` to keep its Factorio | Clusterio downloads the headless version an instance needs into that directory. Without a volume it is in the container and is downloaded again each time the container is recreated |
 | `factorio-client` volume should be `external: true` | Preserves the downloaded game client across `docker compose down -v` |
@@ -222,8 +256,7 @@ seed-data/
 ## Selecting bundled plugins in release builds
 
 Both Dockerfiles accept `CLUSTERIO_PLUGINS`: `all` (the default), `none`,
-or a comma-separated selection of `global_chat,player_sync,player_auth,research_sync,statistics_exporter,subspace_storage`
-(`inventory_sync`, the pre-2.0 name of `player_sync`, is rejected with a hint).
+or a comma-separated selection of `global_chat,player_sync,player_auth,research_sync,statistics_exporter,subspace_storage`.
 
 ```sh
 docker build -f Dockerfile.controller --build-arg CLUSTERIO_PLUGINS=none -t my-controller .
@@ -285,7 +318,7 @@ After the hooks, the host asks the controller whether it accepts the token
 | Rejected, token from CLUSTERIO_HOST_TOKEN | Exits 1 at once |
 | Rejected, token from a file or saved | Waits for its token file to change, configures again (hooks run again) and rechecks; exits 1 if no new file appears within 300 s, counted in total across reconfigurations |
 | No answer, or a 5xx/429 answer (e.g. a reverse proxy in front of a controller that is down) | Logs `Waiting for the controller to answer before starting the host...` and keeps waiting, without limit |
-| Any other answer (a controller older than Clusterio 2.1 answers 404) | Starts |
+| Any other HTTP status, including a redirect | Exits 1 and reports the status. Set the final controller URL directly and keep the pairing API outside proxy login redirects. |
 | The check cannot run | Exits 1 |
 
 An invalid effective `host.controller_url` (not `http(s)://…`) or host id stops the container
@@ -305,7 +338,7 @@ individual native operations, not an atomic transaction.
 Mount a directory read-only at `/etc/clusterio/pre-start.d`, or COPY scripts there.
 Files ending in `.sh` run through Bash in C-locale filename order as `clusterio`.
 They run on every boot after native configuration/bootstrap and before server startup.
-Hooks are the final configuration authority. The readiness guard reads the effective ID
+Hooks are the final configuration authority. The connection check reads the effective ID
 and URL afterward. A nonzero hook exit stops startup.
 
 Scripts receive `CLUSTERIO_ROLE` and `CLUSTERIO_CONFIG_PATH`. Make them idempotent.
@@ -322,7 +355,7 @@ Local `config show FIELD` returns a scalar; strings are raw, not JSON-quoted.
 Use remote `clusterioctl host config set ...` on a running host. Local writes are
 locked while it runs; some local-only fields require a pre-start hook instead.
 
-## Persistent state and migration
+## Persistent state
 
 The base Compose file mounts controller `/clusterio/data`, `/clusterio/mods`,
 `/clusterio/static`, `/clusterio/tokens` and `/clusterio/logs`, plus each host's
@@ -330,19 +363,35 @@ data, logs and downloaded headless Factorio (`/opt/factorio`). Host mods are a d
 cache. Preserve the Factorio volumes (`host-N-factorio`, and `factorio-client` on a host with
 the game client) to avoid downloading Factorio again. Include configured plugin storage in backups.
 
-**Existing installations must migrate before recreating containers.** Empty volumes hide
-the old container directories; a container's writable layer is not persistent storage.
+Keep the same volumes and bind mounts when recreating containers. A new empty mount can
+hide the previous data even if the host reconnects with its original ID. Back up the
+controller and host data, tokens and any custom storage before changing mounts. Keep
+backups private because the configuration contains credentials.
 
-1. Stop the existing containers without removing them (`docker compose stop`, not `down`).
-2. Copy controller mods, static assets and logs, and host logs to a separate backup with
-   `docker cp CONTAINER:/clusterio/DIRECTORY ./BACKUP`. Record each directory's file list
-   and sizes; keep the original stopped containers until the copy is verified.
-3. Populate the corresponding new project-scoped volumes from that backup. Confirm
-   ownership allows the image's `clusterio` user to read/write them.
-4. Verify the copy before recreating containers with the new Compose file. Check mods,
-   served assets and logs after startup; retain backups until acceptance is complete.
+### When the tokens volume is lost
 
-Nothing in the images or the Compose file performs this migration.
+The volume holds the controller's own admin login, `config-control.json`, and the hosts' tokens.
+Only the first start writes the login. Without it the controller runs and logs
+`ERROR: the admin login … is missing`, but issues no host tokens and seeds nothing. Hosts that
+were connected before keep working, because each saved its token. Run these commands from
+the affected Compose project, using the same project name and Compose files as for startup.
+Replace `your_username` with the existing admin's name. If you use a different
+`CONTROLLER_HTTP_PORT`, use that internal port in the second command.
+
+```bash
+docker compose exec -T --user clusterio clusterio-controller npx clusteriocontroller --config /clusterio/data/config-controller.json bootstrap create-ctl-config your_username --output /clusterio/tokens/config-control.json
+docker compose exec -T --user clusterio clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json config set ctl.controller_url http://localhost:8080/
+docker compose restart clusterio-controller
+```
+
+For each host already registered, the controller then logs that its token file is missing.
+That matters only for a host that lost its data volume as well. The log line says what to do.
+
+### Reaching the controller from outside
+
+The web interface is plain HTTP, so logins and tokens travel unencrypted. Before you open it to
+the internet, put a reverse proxy with HTTPS in front of the controller, or use Clusterio's own
+`controller.https_port`, `controller.tls_certificate` and `controller.tls_private_key`.
 
 ## Upgrading from 2.1.1
 
@@ -359,103 +408,6 @@ migration step. Details in `CHANGELOG.md` (the Clusterio `2.1.2` entry). Check t
   must wait for the other plugin (`plugins.waitFor`). See
   [plugin-development.md](plugin-development.md) for the other API changes.
 - **Log directories.** The `.*-audit.json` files are no longer used and can be deleted.
-
-Coming from `2.0.3`: follow the next section and pin the newest `2.1.2.rN` directly.
-
-## Upgrading from 2.0.3
-
-Images from `2.1.1` (first pin `2.1.1.r1`) bundle Clusterio 2.1. Details in `CHANGELOG.md`
-(the Clusterio `2.1.1` entry). Below, `ctl` stands for
-`docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json`,
-run on the controller's machine. Steps, in order:
-
-1. **Decide log retention before the first start on 2.1.1.** Clusterio 2.1 deletes log files
-   older than its retention setting (30 days unless set), starting with the first start after the upgrade.
-   To keep them, set `CLUSTERIO_LOG_RETENTION_DAYS=0` (or another number of days) on the
-   controller and on every host. The entrypoints write it before the server starts.
-2. **On 2.0.3, before upgrading: deal with every instance that loads `subspace_storage`.**
-   On 2.1.1 such an instance refuses to start when its mod pack lacks the `subspace_storage`
-   mod. The 2.1.1 controller's automatic download of required mods does not
-   exist yet on 2.0.3, so do one of these first:
-   - stop the plugin loading on each affected instance:
-     `ctl instance config set <instance> subspace_storage.load_plugin false`. After the
-     upgrade, once the mod is in the pack, set it back to `true`. (`instance.json` applies
-     only to instances seeding creates, not to existing ones.)
-   - add `subspace_storage` and its dependency `clusterio_lib` to the mod pack by hand
-     (upload the zips and add them to the pack).
-
-   Other ways out: a controller-wide `ctl controller config set subspace_storage.load_plugin
-   false` (then restart the controller), or a `CLUSTERIO_PLUGINS` build without the plugin.
-   After the upgrade, a 2.1.1 controller with Factorio credentials downloads both zips at
-   start, for the default mod pack's Factorio version, into its mod store; it adds them to
-   no pack. `FACTORIO_USERNAME` / `FACTORIO_TOKEN` reach the controller's config only on its
-   first run, so on an existing cluster set them with
-   `ctl controller config set controller.factorio_username <name>` and
-   `ctl controller config set controller.factorio_token <token>`.
-3. **Rebuild external plugins that have a web module with Vite** (see External Plugins above)
-   and mount them prebuilt.
-4. **Update scripts that drive `clusterioctl`.** Address hosts by id (look it up with
-   `ctl host list --output json`), not by the number in the host name, and parse
-   `--output json` instead of tables. Replace any use of `host generate-token`,
-   `host revoke-token`, `host create-config` or `bootstrap generate-host-token`: they are
-   removed.
-5. **Upgrade the controller and every host together**: pin both images to the newest `:2.1.2.rN`, then
-   recreate the cluster (`docker compose up -d`). Let the controller stop gracefully (it saves
-   its database on a graceful stop).
-6. **Check the result.** `ctl host list` shows every host connected. Hosts that had
-   connected under 2.0.3 keep their id, token and assigned instances. A host whose token file
-   existed but that never connected gets a new token and id on the controller's first start.
-7. **If the controller warns that `clusterio-host-N is registered` but its token file is
-   missing or rejected**, run `ctl host revoke clusterio-host-N` (this unassigns its
-   instances), restart the controller, and once the host has reconnected under its new id,
-   assign each of its instances again: `ctl instance assign <instance> <host id>`.
-
-What breaks:
-
-- **Host ids on new clusters are assigned by the controller at random**; `clusterio-host-1`
-  no longer has id 1. Upgraded clusters keep the ids of hosts that had connected.
-- **Host token files are written after the controller starts**, on every start, for
-  `clusterio-host-1..HOST_COUNT`. Hosts wait for theirs (300 s on first boot) and check the
-  token with the controller before starting. To add a host, raise `HOST_COUNT` and recreate
-  the controller (`docker compose up -d`). A remote host takes the file's content as `CLUSTERIO_HOST_TOKEN`.
-- **A token cannot be rotated in place.** `clusterioctl host revoke` deletes the host and
-  unassigns its instances; the next controller start issues a new token under a new id, and
-  the instances must be assigned again. The "Generate Token" button on the web UI's Hosts
-  page is removed.
-- **`CLUSTERIO_HOST_TOKEN` decides `host.id`**, and a token the controller rejects stops the
-  host at once.
-- **`clusterioctl` prints results on stdout**, commands without a result print a
-  confirmation line, and `instance list` has more columns. Parse `--output json`, not tables.
-- **A headless export exports no icons** instead of blank ones; the host log says so.
-- **Custom builds need Clusterio source at `2.1.1` or newer.**
-
-Unchanged: token file names, `HOST_COUNT`, `CLUSTERIO_HOST_TOKEN` precedence, the
-`clusterio-host-N` convention, the port ranges (`34000 + N × 100` to `+99`), `EXPORT_HOST=N`, and Factorio
-2.1.x downloaded at runtime.
-
-## Upgrading to Clusterio 2.0 images
-
-Images from `2.0.1` bundle the first stable Clusterio 2.0 line. What changes for a consumer
-moving from a `2.0.0-alpha.27` image (details in `CHANGELOG.md`, 2026-10-14):
-
-- **`inventory_sync` is `player_sync`** (`@clusterio/plugin-player_sync`). Rename
-  `inventory_sync.*` fields in seed `instance.json` files and `inventory_sync` in
-  `CLUSTERIO_PLUGINS` (the old name is rejected with a hint). When `player_sync` is bundled,
-  Clusterio migrates an existing cluster's `inventory_sync.*` config fields, permissions and
-  data on load (the migration lives in the plugin); images built without it simply retain
-  the old fields as unknown.
-- **`/clusterio/tokens/config-control.json` carries `ctl.*` keys** (`ctl.controller_url`,
-  `ctl.controller_token`); the filename is unchanged. The controller rewrites an existing
-  file's `control.*` keys in place on boot (same token). Readers that parse the JSON must use
-  the new keys; the host boot-race guard accepts either.
-- **`/metrics` needs a token** for a user holding `core.controller.metrics` —
-  `scripts/prometheus.yml` has the role/user/token recipe.
-- **External and packaged plugins must be 2.0 plugins** (ES modules, `.js` entrypoint names,
-  default-function entrypoints); see External Plugins above.
-- **Config files are created explicitly.** Tooling that drives the native CLI against a config
-  path that does not exist yet must run `config create` first. Pre-start hooks are unaffected:
-  they run after the entrypoint has created the file.
-- Clusterio 2.0 requires Node 22+; the images run Node 24.
 
 ## Consumer verification
 

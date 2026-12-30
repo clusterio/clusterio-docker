@@ -6,16 +6,16 @@ const path = require("node:path");
 const {packages} = require("../scripts/install-release.cjs");
 const {overrides, mismatches, bundled: all, core, peerExcludes} = require("../scripts/clusterio-packages.cjs");
 test("default selection preserves all six bundled plugins", () => {
-  assert.equal(packages("host", "2.0.1").length, 9);
-  for (const name of all) assert.ok(packages("controller", "2.0.1").includes("@clusterio/plugin-" + name + "@2.0.1"));
+  assert.equal(packages("host", "2.1.1").length, 9);
+  for (const name of all) assert.ok(packages("controller", "2.1.1").includes("@clusterio/plugin-" + name + "@2.1.1"));
 });
 test("minimal and subset use pinned native packages", () => {
-  assert.deepEqual(packages("host", "2.0.1", "none"), ["@clusterio/host@2.0.1","@clusterio/ctl@2.0.1","@clusterio/lib@2.0.1"]);
-  assert.equal(packages("controller", "2.0.1", "global_chat,statistics_exporter").length, 5);
+  assert.deepEqual(packages("host", "2.1.1", "none"), ["@clusterio/host@2.1.1","@clusterio/ctl@2.1.1","@clusterio/lib@2.1.1"]);
+  assert.equal(packages("controller", "2.1.1", "global_chat,statistics_exporter").length, 5);
 });
 test("lib is pinned for every role and selection", () => {
   for (const role of ["host", "controller"]) for (const selection of ["all", "none", "player_sync"])
-    assert.ok(packages(role, "2.0.3", selection).includes("@clusterio/lib@2.0.3"));
+    assert.ok(packages(role, "2.1.1", selection).includes("@clusterio/lib@2.1.1"));
 });
 test("overrides hold every @clusterio package at the version, installed in this image or not", () => {
   const held = overrides("2.1.2");
@@ -28,10 +28,16 @@ test("overrides hold every @clusterio package at the version, installed in this 
 });
 test("invalid selections and roles fail before npm runs", () => {
   for (const selection of ["", "all,none", "global_chat,global_chat", "../x", "--ignore-scripts"])
-    assert.throws(() => packages("host", "2.0.1", selection));
-  assert.throws(() => packages("bad", "2.0.1"));
+    assert.throws(() => packages("host", "2.1.1", selection));
+  assert.throws(() => packages("bad", "2.1.1"));
   assert.throws(() => packages("host", "latest"));
-  assert.throws(() => packages("host", "2.0.1", "inventory_sync"), /player_sync/);
+  assert.throws(() => packages("host", "2.1.1", "inventory_sync"), /CLUSTERIO_PLUGINS/);
+});
+test("release builds require Clusterio 2.1.1 or newer", () => {
+  for (const version of ["1.9.9", "2.0.3", "2.1.0", "2.1.1-rc.1"])
+    assert.throws(() => packages("host", version), /2\.1\.1/);
+  for (const version of ["2.1.1", "2.1.2", "2.10.0", "3.0.0"])
+    assert.ok(packages("host", version).includes("@clusterio/host@" + version));
 });
 test("mismatches reports every @clusterio package off the pinned version, nested included", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "install-release-"));
@@ -40,18 +46,18 @@ test("mismatches reports every @clusterio package off the pinned version, nested
     fs.writeFileSync(path.join(root, dir, "package.json"), JSON.stringify({name, version}));
   };
   try {
-    put("node_modules/@clusterio/host", "@clusterio/host", "2.0.3");
-    put("node_modules/@clusterio/lib", "@clusterio/lib", "2.0.3");
+    put("node_modules/@clusterio/host", "@clusterio/host", "2.1.1");
+    put("node_modules/@clusterio/lib", "@clusterio/lib", "2.1.1");
     put("node_modules/other", "other", "9.9.9");
     put("node_modules/@scope/other", "@scope/other", "9.9.9");
-    assert.deepEqual(mismatches(path.join(root, "node_modules"), "2.0.3"), []);
+    assert.deepEqual(mismatches(path.join(root, "node_modules"), "2.1.1"), []);
     // The drift this guards against: a caret range resolving lib to a newer minor, hoisted or nested.
-    put("node_modules/@clusterio/lib", "@clusterio/lib", "2.1.1");
-    put("node_modules/@clusterio/host/node_modules/@clusterio/lib", "@clusterio/lib", "2.1.0");
-    put("node_modules/other/node_modules/@clusterio/ctl", "@clusterio/ctl", "2.1.1");
-    const wrong = mismatches(path.join(root, "node_modules"), "2.0.3").map(line => line.split(" ")[0]).sort();
-    assert.deepEqual(wrong, ["@clusterio/ctl@2.1.1", "@clusterio/lib@2.1.0", "@clusterio/lib@2.1.1"]);
-    assert.deepEqual(mismatches(path.join(root, "missing"), "2.0.3"), []);
+    put("node_modules/@clusterio/lib", "@clusterio/lib", "2.2.1");
+    put("node_modules/@clusterio/host/node_modules/@clusterio/lib", "@clusterio/lib", "2.2.0");
+    put("node_modules/other/node_modules/@clusterio/ctl", "@clusterio/ctl", "2.2.1");
+    const wrong = mismatches(path.join(root, "node_modules"), "2.1.1").map(line => line.split(" ")[0]).sort();
+    assert.deepEqual(wrong, ["@clusterio/ctl@2.2.1", "@clusterio/lib@2.2.0", "@clusterio/lib@2.2.1"]);
+    assert.deepEqual(mismatches(path.join(root, "missing"), "2.1.1"), []);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 test("a peer range rules a version out unless it is unpublished workspace source", () => {

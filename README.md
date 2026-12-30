@@ -62,6 +62,7 @@ for reproducibility:
 | `:2.1.2.rN` | Clusterio version **+** docker revision | **immutable pin — pin the newest one in [Releases](https://github.com/clusterio/clusterio-docker/releases)** |
 | `:2.1.2` | bundled Clusterio version (`main` builds) | moves as the docker layer rebuilds |
 | `:latest` | newest `main` build | moves |
+| `:stable` | newest published production revision, same digest as its immutable pin | moves on release |
 | `:main` | newest `main` build (alias of `:latest`) | moves |
 
 `.rN` (separated by a dot, not a hyphen) resets to `r1` on each Clusterio bump; a `2.1.2.rN`
@@ -69,14 +70,45 @@ git tag mints an immutable pin. `main` also publishes a convenience pair tag `:m
 rebuild). Custom/fork lines (see Branch model) publish under their branch name instead, e.g.
 `:factorio-2.2` + `:factorio-2.2-clusterio-<version>`.
 
-> **The images bundle no Factorio** (see the licensing note below). The host downloads the mod
-> pack's target *headless* version at runtime. The full client is in an image only when that
+> **The images bundle no Factorio** (see the licensing note below). The host downloads the
+> instance's target *headless* version at runtime. The full client is in an image only when that
 > image was built with `INSTALL_FACTORIO_CLIENT` (such images must stay private); otherwise a
 > host with Factorio credentials downloads it to `/opt/factorio-client` at start. That is why `BUILD_INFO`
 > records `clusterioVersion` and `clusterioTarget` and has no `factorioVersion` field: the
-> Factorio version is a runtime property of the mod pack. A `factorio-*` **branch** tag names a
+> Factorio version is a runtime property of the instance. A `factorio-*` **branch** tag names a
 > configuration target (entrypoint defaults, seeded mod pack, DLC enable list, the Factorio
 > version CI tests against), not baked game content.
+
+### Choose a release track
+
+Set `CLUSTERIO_IMAGE_TAG` in `.env` for the controller and all hosts together.
+
+| Compose setting | Docker images | Default Factorio for new seeds and client downloads |
+|---|---|---|
+| `latest` (default) or `main` | Latest accepted main build | `latest`, which can include experimental builds |
+| `stable` | Most recent production release | Exact version selected for that release |
+| `2.1.2.r7` | Fixed revision | `2.1.28` |
+
+For example, to follow released images and choose the newest **stable game** independently:
+
+```dotenv
+CLUSTERIO_IMAGE_TAG=stable
+FACTORIO_VERSION=stable
+```
+
+Omit `FACTORIO_VERSION` to use the track default, or specify an exact game version.
+An explicit `factorio.version` in a seed wins for that game. A host can select a different
+download with `FACTORIO_CLIENT_TAG`. Match the client to the games that need it.
+The numeric `DEFAULT_FACTORIO_VERSION` configures the mod pack separately.
+
+To refresh, back up your saves, run `docker compose pull` and then `docker compose up -d`.
+Changing tracks never rewrites existing instance settings. Games already configured with
+a moving channel can still update when restarted. For a repeatable deployment, pin both
+the image revision and the game's full version. See [client updates](docs/asset-export.md#updating-a-cached-client).
+
+With your own Compose file or `docker run`, pass `CLUSTERIO_IMAGE_TAG` into both containers
+as well as selecting the image tag. Docker cannot tell the entrypoint which alias you
+pulled. If the variable is absent, new seeds and client downloads use the `stable` game channel.
 
 ### Branch model
 
@@ -107,10 +139,9 @@ docker exec clusterio-controller cat /clusterio/BUILD_INFO
 
 ## Quick Start
 
-A deployment whose containers were created without the `controller-mods`, `controller-static`
-and log volumes must copy those directories into the volumes **before recreating containers**.
-Follow the [migration steps](docs/consumer-integration.md#persistent-state-and-migration).
-
+These images support **Clusterio 2.1.1 and newer**. For an existing cluster, keep the
+same volumes and bind mounts when recreating containers. See [persistent state](docs/consumer-integration.md#persistent-state)
+and [upgrading from 2.1.1](docs/consumer-integration.md#upgrading-from-211).
 
 ### Using Docker Compose (Recommended)
 
@@ -142,15 +173,33 @@ Follow the [migration steps](docs/consumer-integration.md#persistent-state-and-m
 
 6. Access the web UI at http://localhost:8080
 
+The first start also creates what is in `seed-data/`: two example games, `TestInstance` on
+`clusterio-host-1` and `TestInst2` on `clusterio-host-2`, and the mod Squeak Through 2 in the default
+mod pack. Both games start and are not listed publicly. To begin without them, delete the
+folders in `seed-data/hosts/` and the zip in `seed-data/mods/` before step 5. Without a game on
+`clusterio-host-1` the setup exports no icons for the web interface;
+[export them later](docs/asset-export.md#running-the-export-export_host).
+
 ---
 
 ## Standalone Usage
+
+**Replacing an existing host?** [Keep its current data mount](#replacing-a-standalone-host)
+before using the commands below. The numbered volume names are for new hosts.
+
+The containers find each other by name in a network of their own:
+
+```bash
+docker network create clusterio
+```
 
 ### Controller
 
 ```bash
 docker run -d \
   --name clusterio-controller \
+  --network clusterio \
+  --stop-timeout 30 \
   -p 8080:8080 \
   -v controller-data:/clusterio/data \
   -v shared-tokens:/clusterio/tokens \
@@ -163,14 +212,51 @@ docker run -d \
 
 ```bash
 docker run -d \
-  --name clusterio-host \
-  -p 34100-34199:34100-34199/udp \
-  -v host-data:/clusterio/data \
+  --name clusterio-host-1 \
+  --network clusterio \
+  --stop-timeout 120 \
+  -p 34100-34109:34100-34109/udp \
+  -v host-1-data:/clusterio/data \
+  -v host-1-factorio:/opt/factorio \
   -v shared-tokens:/clusterio/tokens:ro \
   -e HOST_NAME=clusterio-host-1 \
-  -e CONTROLLER_URL=http://your-controller:8080/ \
   ghcr.io/clusterio/clusterio-docker-host
 ```
+
+> **`--stop-timeout`**: stopping a host saves every game first. Docker waits only 10 seconds
+> unless told otherwise, and then kills the container, possibly in the middle of a save.
+
+### Replacing a standalone host
+
+The old examples used `host-data`. Docker creates an empty volume if you give it a new
+name such as `host-1-data` or `host-3-data`. The host can reconnect under the same ID with none of its
+saves. **Reuse the original mount. No volume rename or data transfer is needed.**
+
+1. On the host machine, replace `OLD_HOST` with the existing container name. Record the
+   mount for `/clusterio/data` before removing anything.
+   ```bash
+   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/clusterio/data"}}{{.Type}} {{.Name}} {{.Source}}{{end}}{{end}}' OLD_HOST
+   ```
+   For a volume, use its name (for example `-v host-data:/clusterio/data`). For a bind mount,
+   use the same source directory. If there is no match, stop here and recover the data from
+   the old container before replacing it.
+2. Stop the old host with `docker stop -t 120 OLD_HOST`. Check that it finished saving.
+   In a new, private directory, save a tar archive. This preserves Linux symlinks even on
+   Windows. Use Bash or PowerShell 7.4 or newer for binary redirection.
+   ```bash
+   docker cp OLD_HOST:/clusterio/data - > host-backup.tar
+   tar -tf host-backup.tar
+   ```
+   Check both commands succeeded and verify the config and latest saves in the archive.
+   Keep it private because the config contains a token. Back up custom storage outside
+   `/clusterio/data` separately.
+3. Keep the old container stopped. Use `docker create` in place of `docker run -d`, give the
+   replacement a free container name and keep the original `HOST_NAME`, credentials, port
+   mappings and data mount. Run the inspection above on the new container. If the volume
+   name or bind source differs, **do not start it**.
+4. Start the replacement with `docker start NEW_HOST`. Check the host ID, instance assignments
+   and latest saves. Keep the backup and old container until verified. To roll back, stop the
+   replacement before restarting the old host. Never run both against the same data.
 
 ---
 
@@ -209,24 +295,33 @@ The mounts of the default `docker-compose.yml`:
 
 ### Bind Mount (Direct Host Access)
 
-For direct access to files from your host machine:
+For direct access to files from your host machine, use folders instead of the two `data` volumes
+and the `tokens` volume above:
 
 ```bash
+docker network create clusterio
+
 # Controller
-docker run -d -p 8080:8080 \
+docker run -d --name clusterio-controller --network clusterio --stop-timeout 30 \
+  -p 8080:8080 \
   -v ./data/controller:/clusterio/data \
   -v ./tokens:/clusterio/tokens \
-  -e INIT_CLUSTERIO_ADMIN=admin \
+  -e INIT_CLUSTERIO_ADMIN=your_username \
   -e HOST_COUNT=1 \
   ghcr.io/clusterio/clusterio-docker-controller
 
-# Host  
-docker run -d -p 34100-34199:34100-34199/udp \
+# Host
+docker run -d --name clusterio-host-1 --network clusterio --stop-timeout 120 \
+  -p 34100-34109:34100-34109/udp \
   -v ./data/host:/clusterio/data \
+  -v host-1-factorio:/opt/factorio \
   -v ./tokens:/clusterio/tokens:ro \
   -e HOST_NAME=clusterio-host-1 \
   ghcr.io/clusterio/clusterio-docker-host
 ```
+
+The folders are created if they are missing, and their files belong to the container's
+`clusterio` user (uid 1001).
 
 ---
 
@@ -236,23 +331,40 @@ docker run -d -p 34100-34199:34100-34199/udp \
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `INIT_CLUSTERIO_ADMIN` | *(required)* | Admin username for first run |
-| `CONTROLLER_HTTP_PORT` | `8080` | Web UI / API port |
-| `CONTROLLER_PUBLIC_ADDRESS` | *(unset)* | Public URL for external access (sets `controller.public_url`; standalone usage) |
+| `INIT_CLUSTERIO_ADMIN` | *(required)* | Admin username. [First start only](#settings-that-count-only-on-the-first-start) |
+| `CONTROLLER_HTTP_PORT` | `8080` | Web UI / API port. [First start only](#settings-that-count-only-on-the-first-start) |
+| `CONTROLLER_PUBLIC_ADDRESS` | *(unset)* | URL under which the controller is reached from outside, such as `https://clusterio.example.com/` (sets `controller.public_url`). [First start only](#settings-that-count-only-on-the-first-start) |
 | `HOST_COUNT` | `0` (standalone) / `2` (compose) | Number of hosts (`clusterio-host-1..N`) the controller issues a token for, checked on every start; seeding waits for that many hosts |
 | `HOST_WAIT_SECONDS` | `75` | Seconds first-run seeding waits for `HOST_COUNT` hosts to connect. A host still not connected then gets its instances from the background retry below |
 | `SEED_RETRY_WAIT_SECONDS` | `1800` | When the only seeding failures are instances whose host is not connected, seeding runs once more in the background, waits up to this many seconds for `HOST_COUNT` hosts and seeds them, then writes `.seed-complete` if nothing failed. `0` turns it off; a value that is not a whole number logs an `ERROR` and turns it off. The wait is for all `HOST_COUNT` hosts, so one host that never connects delays the other late hosts until it runs out. See [Seed Data](docs/seed-data.md#instance-seeding-hosts) |
-| `DEFAULT_MOD_PACK` | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Default mod pack for new instances (first run only). Created automatically if not found. |
+| `DEFAULT_MOD_PACK` | `Base Game 2.1` (standalone) / `Space Age 2.1` (compose) | Created if missing and made the default until [initial seeding completes](#changing-default_mod_pack-after-first-run). Also selects the pack for seed mods on every start. |
 | `DEFAULT_FACTORIO_VERSION` | `2.1` | Factorio version used when creating a new mod pack (only applies when `DEFAULT_MOD_PACK` doesn't match an existing pack) |
-| `FACTORIO_USERNAME` | *(unset)* | Factorio account username (for mod portal & multiplayer) |
-| `FACTORIO_TOKEN` | *(unset)* | Factorio account token from [factorio.com/profile](https://factorio.com/profile) |
-| `EXPORT_HOST` | `1` (compose) / `0` (skip) | Number N of the host `clusterio-host-N` (not its host id) whose instance runs `export-data` (web-UI icons/prototypes) during first-run seeding — that host needs the game client for icons (a headless host exports no icons). See [Asset Export](docs/asset-export.md). |
+| `FACTORIO_USERNAME` | *(unset)* | Factorio account username (for mod portal & multiplayer). [First start only](#settings-that-count-only-on-the-first-start) |
+| `FACTORIO_TOKEN` | *(unset)* | Factorio account token from [factorio.com/profile](https://factorio.com/profile). [First start only](#settings-that-count-only-on-the-first-start) |
+| `EXPORT_HOST` | `1` (compose) / *(unset)* (standalone) | Number N of the host `clusterio-host-N` (not its host id) whose instance runs `export-data` (web-UI icons/prototypes) during first-run seeding — that host needs the game client for icons (a headless host exports no icons). `0` or empty: no export. See [Asset Export](docs/asset-export.md). |
 | `CONTROLLER_STATIC_CACHE_MODE` | `revalidate` | `/static` cache headers: `revalidate` (default — non-hashed web-UI assets stay fresh across upgrades) or `immutable` (stock Clusterio behavior) |
 | `CLUSTERIO_NPM_PLUGINS` | *(unset)* | Plugins to install from npm at container start: package names, optionally `@version`, comma or space separated. See [Plugins from npm](#plugins-from-npm) |
 | `CLUSTERIO_LOG_TO_STDOUT` | `true` | Mirror the on-disk cluster/host logs (plugin logger output) to container stdout with a `[cluster-log]` prefix |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | *(unset: Clusterio's `30`)* | Delete controller log files older than this many days. Written to `controller.log_retention_days` before start on every boot when set. Whole number; `0` keeps logs forever; an invalid value stops the container |
 
+#### Settings that count only on the first start
+
+The controller saves these in its own configuration when it is set up. Changing the variable
+later has no effect, or for the port a harmful one. To change them on an existing cluster
+(`ctl` stands for
+`docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json`):
+
+| Variable | On an existing cluster |
+|---|---|
+| `INIT_CLUSTERIO_ADMIN` | Manage users in the web interface |
+| `CONTROLLER_PUBLIC_ADDRESS` | `ctl controller config set controller.public_url https://clusterio.example.com/` |
+| `FACTORIO_USERNAME`, `FACTORIO_TOKEN` (controller) | `ctl controller config set controller.factorio_username <name>` and `… controller.factorio_token <token>` |
+| `CONTROLLER_HTTP_PORT` | Leave it. The controller keeps listening on the old port, while the published port and the health check follow the variable. To reach the web interface under another port, change only the left side of the port mapping, for example `"9000:8080"` |
+
 ### Host
+
+In the compose file, `.env` reaches every host. Put a setting for one host under its own
+`environment:`. `CLUSTERIO_HOST_TOKEN` and `FACTORIO_PORT_RANGE` always belong there.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -261,10 +373,11 @@ docker run -d -p 34100-34199:34100-34199/udp \
 | `HOST_NAME` | Container hostname | Host name; `clusterio-host-N` reads the token file `clusterio-host-N.token`, and N picks the default port range |
 | `CLUSTERIO_LOG_RETENTION_DAYS` | *(unset: Clusterio's `30`)* | As on the controller, written to `host.log_retention_days` |
 | `CLUSTERIO_NPM_PLUGINS` | *(unset)* | As on the controller; set the same list on every host |
-| `FACTORIO_USERNAME` | *(unset)* | Factorio.com username — triggers runtime game client download on first startup |
+| `FACTORIO_USERNAME` | *(unset)* | Factorio.com username — with the token, checks for a matching client on each host start |
 | `FACTORIO_TOKEN` | *(unset)* | Factorio.com token from [factorio.com/profile](https://factorio.com/profile) |
 | `FACTORIO_CLIENT_BUILD` | `expansion` | Runtime client variant: `expansion` (Space Age) or `alpha` (base game) |
-| `FACTORIO_CLIENT_TAG` | `stable` | Factorio client version tag for runtime download |
+| `FACTORIO_VERSION` | Track default | Version for new seeds without their own version and for runtime game client downloads |
+| `FACTORIO_CLIENT_TAG` | `FACTORIO_VERSION` | Override the runtime client download only. The instance selects which version runs. |
 | `SKIP_CLIENT` | `false` | Force headless server even when the game client is available |
 | `FACTORIO_PORT_RANGE` | Auto from the name's number N: `34000 + N × 100` to `+99` (N=1 → `34100-34199`, N=10 → `35000-35099`) | Override the auto-derived game port range (e.g., `34100-34199`) |
 
@@ -305,9 +418,9 @@ These are set at build time with `--build-arg`, or through the `docker-compose.d
 
 ## Getting Host Tokens
 
-A host from these images starts only with a token the controller accepts (a controller older
-than Clusterio 2.1, which cannot be asked, is the exception). Every time the controller
-starts, once it answers HTTP, it checks the hosts `clusterio-host-1` to
+A host starts after the controller accepts its token. An unexpected HTTP status from
+`/api/host-pairing/check` stops startup. Check the controller URL and reverse proxy.
+On every start, once it answers HTTP, the controller checks hosts `clusterio-host-1` to
 `clusterio-host-<HOST_COUNT>`. A token file the controller still accepts is kept. A missing or
 rejected one is replaced: the controller creates the host through Clusterio's host pairing
 endpoint and writes its token to the shared volume. Raising `HOST_COUNT` and recreating the
@@ -324,8 +437,7 @@ named `clusterio-host-N`, with N from 1 to `HOST_COUNT`:
 | `clusterio-host-2` | `clusterio-host-2.token` | assigned by the controller |
 | `clusterio-host-3` | `clusterio-host-3.token` | assigned by the controller |
 
-The host id is not N. On a new cluster the controller picks it at random;
-hosts of a cluster upgraded from 2.0.3 keep the ids they had. The host takes `host.id` from its
+The controller assigns host IDs. The host takes `host.id` from its
 token on every boot. N picks the token file, the default port range (`34N00-34N99`), the seed
 folder and the `EXPORT_HOST` match. Look up ids with:
 
@@ -348,6 +460,9 @@ volume and are gone.
 
 For a host that does not mount the shared tokens volume:
 
+> If replacing a host, [reuse its existing data mount](#replacing-a-standalone-host).
+> Use `host-3-data` below only for a new host or one already using that volume.
+
 1. Raise `HOST_COUNT` on the controller to cover the host and recreate the controller.
 2. Read the token the controller issued:
    ```bash
@@ -357,12 +472,17 @@ For a host that does not mount the shared tokens volume:
    and decides the host id:
    ```bash
    docker run -d \
-     -v host-data:/clusterio/data \
+     --name clusterio-host-3 \
+     --stop-timeout 120 \
+     -p 34300-34309:34300-34309/udp \
+     -v host-3-data:/clusterio/data \
+     -v host-3-factorio:/opt/factorio \
      -e HOST_NAME=clusterio-host-3 \
      -e CLUSTERIO_HOST_TOKEN=<token> \
      -e CONTROLLER_URL=http://your-controller:8080/ \
      ghcr.io/clusterio/clusterio-docker-host
    ```
+   The number in the name picks the ports: `clusterio-host-3` uses 34300 and up.
 
 A host whose `CLUSTERIO_HOST_TOKEN` the controller rejects exits at once.
 
@@ -531,7 +651,7 @@ docker compose restart prometheus
 Both images include these official plugins:
 
 - `global_chat` - Cross-server chat
-- `player_sync` - Sync player inventories and state between instances (named `inventory_sync` before Clusterio 2.0)
+- `player_sync` - Sync player inventories and state between instances
 - `player_auth` - Player authentication
 - `research_sync` - Sync research progress
 - `statistics_exporter` - Prometheus metrics
@@ -639,12 +759,11 @@ Mount a plugins directory into the containers:
 
 > **Important**: The plugins mount must NOT be read-only (`:ro`). The entrypoint runs `npm install` inside each plugin directory.
 
-> **Clusterio 2.0 plugins are ES modules.** Entrypoint paths in the plugin declaration carry
+> **Clusterio plugins are ES modules.** Entrypoint paths in the plugin declaration carry
 > the `.js` extension (`controllerEntrypoint: "controller.js"`) and each entrypoint exports a
 > default async function; class exports still load with a deprecation warning. A CommonJS
 > plugin only registers if its `plugin` export is detectable from the source
-> (`module.exports = { plugin }`). See upstream's
-> [2.0 migration guide](https://github.com/clusterio/clusterio/blob/v2.0.1/docs/devs/plugin-migration-to-2.0.md).
+> (`module.exports = { plugin }`).
 
 > **Clusterio 2.1 web modules are built with Vite** (`clusterioPlugin` from
 > `@clusterio/web_ui/vite.mjs`). A plugin whose web module was built with webpack still loads
@@ -654,7 +773,7 @@ Mount a plugins directory into the containers:
 > also covers the new request error classes and renamed `lib` functions.
 
 > **Developing a plugin?** See the [Plugin Development guide](docs/plugin-development.md) —
-> dev loop, the require-cache and boot-race traps, log locations, and a worked example.
+> dev loop, the require-cache trap, log locations, and a worked example.
 
 ### The install contract (what the entrypoint does to your plugin)
 
@@ -671,25 +790,20 @@ start the entrypoint (`scripts/install-plugins.sh`):
    `@clusterio/lib` breaks Clusterio. Never ship or bake `@clusterio/*`
    inside a plugin's `node_modules`; keep those as peerDependencies and let the image's copy win.
 
-### Operational note: the instance/plugin boot race
+### When an instance runs without a plugin
 
-Instance plugins are only loaded if the plugin is present in the controller's WebSocket `hello`
-when the instance starts. If an instance **auto-starts before its host finishes the controller
-handshake** (e.g. right after `docker compose up -d` or a host container restart), instance
-plugins can be **silently skipped — no error, IPC just goes nowhere**.
+A host loads a plugin into an instance only if the controller has that plugin too. The
+controller sends its list of plugins when the host connects. A plugin that is missing from the
+list is skipped **without an error**, so "the instance runs" does not prove that the plugin does.
 
-**The host entrypoint guards this automatically**: once the controller reports the host
-connected, a background **boot-race guard** restarts any instance that started *before* the
-handshake (detected via `startedAtMs`), so its plugins register. Healthy boots are untouched.
-Look for `boot-race guard:` lines in the host's `docker logs`.
+Hosts start their auto-start instances after the list has arrived, so an instance needs no extra
+restart after `docker compose up -d` or a restart of its host. If a plugin is missing:
 
-The manual protocol below still applies to **standalone hosts** (no shared tokens volume — the
-guard needs `config-control.json` and skips without it), and remains sound belt-and-suspenders
-after any deploy:
-
-1. Wait for controller and host containers to be healthy.
-2. `clusterioctl instance stop <name>` then `instance start <name>`.
-3. **Verify a plugin behavior** (a plugin command or a data write), not just "the instance runs".
+1. Look for `Loaded plugin <name>` in `docker logs` of the host. Each start of an instance logs
+   one line for each plugin, with the instance's name.
+2. If the line is missing, check that the plugin is installed on the controller and that
+   `<name>.load_plugin` is not `false` for the instance.
+3. After adding the plugin to the controller, restart the controller, then the host.
 
 Also note: instance restarts re-patch save-embedded **Lua** modules, but a host that has already
 loaded a plugin's **Node** code keeps serving it from the require cache — after changing plugin
@@ -729,6 +843,11 @@ Node code, restart the **host container**, not just the instance.
 ---
 
 ## Troubleshooting
+
+### `docker exec` cannot find a path in Git Bash
+
+Git Bash on Windows rewrites paths such as `/clusterio/data` to
+`C:/Program Files/Git/clusterio/data`. Use PowerShell, or run `export MSYS_NO_PATHCONV=1` first.
 
 ### Permission Denied Errors
 
@@ -815,7 +934,7 @@ same everywhere, 1 that it changed, 2 that a server did not answer.
 - **Changes only in the container:** Docker rewrites it. Docker Desktop on Windows does this
   even with matching published ports or host networking; publishing a port covers incoming
   traffic only. For a public listing, run the host where the tool reports a stable port from
-  inside the container, for example Docker on a native Linux machine.
+  inside the container. Docker on a native Linux machine may be one; we have not tried it there.
 - **Changes on the machine too:** the router or the provider rewrites it.
 - **Stays the same in both:** check the incoming path. The game port in the instance log has
   to match the published port (`docker port clusterio-host-1`) and the router's forwarding
@@ -834,8 +953,14 @@ instance is created without an explicit setting.
 
 ### Changing DEFAULT_MOD_PACK after first run
 
-`DEFAULT_MOD_PACK` is applied **on first run only** — changing the env later does nothing (and
-`down -v` to force a re-seed destroys cluster data). Instead, reassign the pack live:
+The controller creates the named pack if missing and makes it the default **until initial
+seeding completes**. If setup was interrupted or a host was missing, the next start retries
+seeding. Changing `DEFAULT_MOD_PACK` before that retry can change the cluster default.
+
+Once `/clusterio/data/.seed-complete` exists, changing the variable leaves the default and
+instance assignments alone. It still selects which existing pack receives mods from
+`seed-data/mods/` on each start. To switch an instance to another pack, run the command below.
+Avoid `docker compose down -v` because it deletes cluster data.
 
 ```bash
 docker exec clusterio-controller npx clusterioctl \

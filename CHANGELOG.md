@@ -17,6 +17,128 @@ images and what they must do. State the Clusterio / Factorio versions when they 
   the `.tar.xz` files of factorio.com. A controller plugin that downloads the game, such as
   Clusterio Asset Library, could not unpack them. The host image already had it. Nothing to do.
 
+## 2026-12-24
+
+- **Choose a [release track](README.md#choose-a-release-track).** Compose defaults to
+  `:latest` and new games can follow experimental Factorio releases. Set
+  `CLUSTERIO_IMAGE_TAG=stable` to follow published releases, or pin `2.1.2.r7` for
+  a fixed pair. Both production choices in this release default to Factorio 2.1.28.
+  These choices supersede the earlier example defaults below.
+- **Choose Factorio separately.** Set `FACTORIO_VERSION=stable` to keep following
+  stable game releases on either track, or use an exact version. Explicit seed versions
+  take priority. Existing games keep their settings. Refresh both images together.
+
+## 2026-12-24
+
+- **Clusterio 2.1.1 is the minimum supported version** for both images and upgrades.
+  Existing 2.1.1 and 2.1.2 installations keep their data mounts and tokens. A host now stops
+  if the pairing check receives an unexpected HTTP status. Neither side follows redirects
+  during pairing. Check the controller URL and proxy
+  if this happens. Seeding needs a registered host ID from the token or a unique matching
+  host name. A folder number alone no longer selects a host.
+
+## 2026-12-24
+
+- **Errors that say what to do.** Both images. Nothing to change on your side.
+  - A lost tokens volume: the controller names the missing admin login. How to write it again is in
+    [consumer-integration.md](docs/consumer-integration.md#when-the-tokens-volume-is-lost).
+  - A host setting that cannot be saved is named, and so is the 30-second limit if that was the cause.
+  - A failed asset export during seeding shows the reason. Both a failure and an export without
+    icons on a headless host print the retry command with the instance name. If the host cannot
+    be asked whether it has the game client, the log says so.
+
+## 2026-12-24
+
+- **New example games follow stable Factorio** and are not listed publicly. Existing games
+  keep their version settings. A host with Factorio credentials checks the client version
+  at startup and downloads missing releases alongside cached ones. Allow disk space for
+  each release. To stay on a specific version, pin both the instance and `FACTORIO_CLIENT_TAG`.
+  See [client updates](docs/asset-export.md#updating-a-cached-client).
+- **Docs.** The examples in the README and in
+  [consumer-integration.md](docs/consumer-integration.md#compose-setup) give a host time to save
+  its games when it is stopped (`--stop-timeout 120`, `stop_grace_period: 120s`). Docker's default is
+  10 seconds. If you copied an earlier example, add the timeout and
+  [keep the original host data mount](README.md#replacing-a-standalone-host) so your saves
+  stay attached. The one-host Compose example now mounts only that host's seed folder.
+
+## 2026-12-24
+
+- **`EXPORT_HOST=` left empty in `.env` means no export,** as the docs said. `docker-compose.yml` made
+  it 1. If you have that line and want the export, set it to `1` or remove the line.
+- **`.env.example` no longer offers `CLUSTERIO_HOST_TOKEN`.** `.env` reaches every host, and two hosts
+  with the same token cannot both connect. Set it under `environment:` of its host.
+- **Docs.** The README lists the settings that count only on the controller's first start, and how
+  to change them later.
+
+## 2026-12-24
+
+- **The controller is healthy before it creates the seeded instances.** Controller image, for
+  compose files without a `healthcheck` of their own for the controller, such as the example in
+  [consumer-integration.md](docs/consumer-integration.md#compose-setup). It became healthy only
+  after the first seeding pass, which waits for the hosts, while such a file starts the hosts
+  once the controller is healthy. Every first start lost 75 seconds, and with a raised
+  `HOST_WAIT_SECONDS` the hosts were never started.
+  - Healthy now means: ready for hosts, with host tokens, default mod pack and seed mods in place.
+    To wait for the seeded instances as well, use the command under
+    [What "healthy" means](docs/consumer-integration.md#what-healthy-means).
+  - `Entrypoint steady state reached` in the log is now `Controller is ready for its hosts`.
+- `docker-compose.yml`: the controller has 90 seconds instead of 30 to install plugins before a
+  failed health check counts.
+
+Controller image, first setup of a cluster from `seed-data`:
+
+- **Every setting in `instance.json` is applied.** Only settings at the start of a line of their
+  own were found, so a file on one line was ignored, and the instance started without its
+  password and visibility. A file that is not valid JSON is now an `ERROR`, and nothing is
+  created for it.
+- **A setting that Clusterio refuses is an `ERROR` with its reason, and the instance does not
+  start without it.** It was a warning without a reason. Settings of plugins that the cluster
+  does not have stay a warning.
+- **A save that did not arrive is uploaded by the next start.** That start used to skip the
+  instance and report the setup as complete, and the instance could start on a new map. It does
+  not start until its saves are there. Seeding never uploads to an instance that somebody has
+  started or given a save.
+- **After an error, correct the file and restart the controller.** Seeding continues with
+  instances that it had begun, noted in `/clusterio/data/.seed-unfinished`.
+- **A folder in `seed-data/hosts` can have the name of any host,** also one without a number. A
+  folder that matches no host is now an `ERROR` instead of a skipped one.
+
+- **A seed mod that can't be uploaded stays out of the default mod pack.** Controller image. It
+  was added all the same, on every start, and an instance starts only if the controller has every
+  mod of its pack. An entry that is in your mod pack already stays there: remove it in the web UI.
+- **While a cluster is being set up, no instances are created until every seed mod is there.**
+  Factorio removes from a save what belongs to a missing mod. An upload is tried three times. If
+  it still fails, correct or remove the mod that the log names and restart the controller.
+- **The log says why a mod was not uploaded or not added.** It said "may already exist" and "may
+  already be added", which are never the reason. Seed mods that were added to no mod pack,
+  because `DEFAULT_MOD_PACK` was not found, are reported too.
+- **A default mod pack that can't be created or set no longer leaves a half set up cluster.**
+  Controller image, only while a cluster is being set up.
+  - A second mod pack of the same name was created when the controller did not answer the
+    question whether there is one. A pack is now created only when it says that there is none.
+  - A wrong `DEFAULT_FACTORIO_VERSION` was reported without the reason, and the setup was marked
+    as complete, so correcting the value did nothing. The log now has Clusterio's reason, no
+    instances are created, and the next start tries again.
+  - A pack of your own with "Space Age" in its name gets its DLC mods for Factorio 2.0 too. When
+    they can't be enabled, that is an `ERROR` and the next start tries again.
+  - When the pack could not be made the default, the container stopped without a message and
+    started again and again. It now stays up, logs an `ERROR`, and the next start tries again.
+- **A first start of the controller that failed can be repeated.** Controller image. When
+  `INIT_CLUSTERIO_ADMIN` was not set, or the container stopped during the first setup, every
+  later start failed with "no users loaded", also after the name was set. Now the setup is done
+  again until it is complete.
+  - A data volume that is stuck like this is repaired by the next start with
+    `INIT_CLUSTERIO_ADMIN` set. Its settings are kept.
+  - The repair does not touch files that are already in the controller's database.
+- **Hosts no longer restart instances that are running normally.** Host image. After a restart
+  of a host, its "boot-race guard" stopped and started auto-start instances again, which
+  disconnected players who had already joined. Clusterio starts those instances only after the
+  controller's plugin list has arrived, so the restart was not needed.
+  - The `boot-race guard:` lines in `docker logs` are gone. Tools that wait for them, or for
+    `/clusterio/data/boot-race-guard.log`, must stop doing so. `connection check: connected`
+    marks the moment from which the host can become healthy; what "healthy" means is unchanged.
+  - The first start removes the guard's old files from the host's data volume.
+
 ## 2026-12-23
 
 - **A game client that was not completely unpacked is no longer used.** Host image, only for a

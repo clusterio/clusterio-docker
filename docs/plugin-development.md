@@ -22,15 +22,13 @@ guide is for writing one.
    **`"clusterio-plugin"` in `keywords`**. That keyword is load-bearing — without it the
    plugin npm-installs cleanly and then **silently never loads**. CI pins this whole
    lifecycle with the `seed-data/external_plugins/ci_fixture` plugin.
-3. **Target Clusterio 2.1's plugin API** (the 2.0 module rules below still apply). Plugins are ES modules (`"type": "module"`), the
+3. **Target Clusterio 2.1's plugin API**. Plugins are ES modules (`"type": "module"`), the
    entrypoint paths in the plugin declaration carry the `.js` extension
    (`controllerEntrypoint: "controller.js"`), and each entrypoint exports a default async
    function that attaches hooks. Class exports still load but log a deprecation warning, and
    a CommonJS plugin only registers if its `plugin` export is detectable from the source
-   (`module.exports = { plugin }`). Upstream's
-   [2.0 migration guide](https://github.com/clusterio/clusterio/blob/v2.0.1/docs/devs/plugin-migration-to-2.0.md)
-   covers the conversion; `ci_fixture` is a minimal worked example.
-4. **Clusterio 2.0.3 changes for plugins.** `@clusterio/lib` uses `@sinclair/typebox` 0.34;
+   (`module.exports = { plugin }`). See `ci_fixture` for a minimal example.
+4. **Typebox and Lua UDP.** `@clusterio/lib` uses `@sinclair/typebox` 0.34;
    upstream asks plugins that use typebox to depend on `^0.34`. A plugin can declare the
    `LuaUdp` feature (alongside `SavePatching` and `ScriptCommands`) to use `sendUdp` and
    in-game `clusterio_api.send_udp`; Clusterio then rejects enabling its `<name>.load_plugin`
@@ -75,23 +73,22 @@ guide is for writing one.
 2. **Node plugin code is cached by the long-lived host process.** An `instance stop/start`
    re-patches the save-embedded **Lua** module but does **not** reload plugin **Node** code —
    the host process keeps serving the build it loaded.
-   After changing Node code: restart the **host container**, then follow the boot-race protocol
-   below. (Same class: the controller caches its plugin code too — restart the controller
-   container for controller-side changes.)
+   After changing Node code: restart the **host container**; its auto-start instances start again
+   with the new code. (Same class: the controller caches its plugin code too — restart the
+   controller container for controller-side changes.)
 
 ## The dev loop
 
 ```text
 edit → build (tsc → dist/) → docker restart <host container>
-     → wait healthy → clusterioctl instance stop/start   (boot-race protocol)
+     → wait healthy (start instances that do not auto-start yourself)
      → verify a NEW-code-only behavior (new log line / new column / new command)
 ```
 
-- **Boot race**: an instance that auto-starts before its host finishes the controller handshake
-  silently skips instance plugins — no error, IPC just goes nowhere. Always stop/start the
-  instance after the container is healthy, then **prove the plugin loaded** by observing
-  behavior only the new build has. "It responds" is not "it's your build" — consider stamping a
-  build id into your plugin's status output.
+- **Prove that the plugin loaded**: a host skips an instance plugin without an error when the
+  controller does not have it. Look for `Loaded plugin <name>` with the instance's name in the
+  host's `docker logs`, and observe behavior only the new build has. "It responds" is not "it's
+  your build" — consider stamping a build id into your plugin's status output.
 - **Lua module changes** (save-patched): an instance stop/start alone is sufficient — the save
   is re-patched on start.
 
@@ -99,8 +96,8 @@ edit → build (tsc → dist/) → docker restart <host container>
 
 | What | Where |
 |---|---|
-| Instance-plugin log lines | controller: `/clusterio/logs/cluster/cluster-*.log` (NOT `docker logs`) |
-| Host-side log lines | host: `/clusterio/logs/host/host-*.log` |
+| Instance-plugin log lines | `docker logs` of the host and of the controller, with a `[cluster-log]` prefix (unless `CLUSTERIO_LOG_TO_STDOUT=false`); as files: controller `/clusterio/logs/cluster/cluster-*.log` |
+| Host-side log lines | `docker logs` of the host; as files: `/clusterio/logs/host/host-*.log` |
 | Engine + module Lua output | the instance's `factorio-current.log` |
 | clusterioctl access | `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json …` |
 

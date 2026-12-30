@@ -103,8 +103,8 @@ seed-data/
 
 **How it works:**
 
-1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (an upload that fails, for example of a mod the controller already has, is logged as a WARNING and seeding continues)
-2. Uploaded mods are automatically **added to the default mod pack** (`DEFAULT_MOD_PACK` env var, e.g., "Space Age 2.1"). The `--add-mods` command is idempotent — already-added mods are unchanged
+1. On every startup, all `.zip` files in `seed-data/mods/` are uploaded to the **controller** via the API (a mod the controller already has is replaced; an upload that fails is tried two more times, then logged as an `ERROR` with the reason, and the others continue). While the cluster is being set up, no instances are created until every mod is there, because Factorio removes from a save what belongs to a missing mod
+2. Uploaded mods are added to the pack named by `DEFAULT_MOD_PACK` (for example, "Space Age 2.1"). Until initial seeding completes, the controller creates this pack if missing and sets it as the default on each start. [After seeding](../README.md#changing-default_mod_pack-after-first-run), the named pack must already exist and may differ from the cluster default. If a zip fails to upload, the pack's existing entry for that mod stays unchanged.
 3. **Hosts** pre-cache mods locally from the same seed-data mount on every startup — no network download needed
 4. **Instances** automatically get symlinks to the host's cached mods when they start
 
@@ -128,17 +128,19 @@ On **first run** (no `config-controller.json` exists) or if a previous first run
 
 1. The `seed-instances.sh` script scans `seed-data/hosts/` for directories
 2. Each host folder **must match** a hostname from docker-compose (e.g., `clusterio-host-1`)
-3. Instance folders under each host are created, each only when its host is connected. An existing instance of that name that has a host is skipped, even when that host is offline; one without a host is an `ERROR` and is left as it is (see [Troubleshooting](#existing-instance-without-a-host))
+3. Instance folders under each host are created, each only when its host is connected. An existing instance of that name that has a host is skipped, even when that host is offline; one without a host is an `ERROR` and is left as it is (see [Troubleshooting](#existing-instance-without-a-host)). An instance that an earlier start began and did not finish is continued
 4. If an `instance.json` is present, its configuration is applied (server settings, plugins, etc.) — **while the instance is still unassigned**, so the push cannot reach a host that has the instance mid-start
 5. The instance is assigned to that host, which delivers the finished config in a single push
-6. Any `.zip` files are uploaded as saves to that instance
+6. Any `.zip` files are uploaded as saves to that instance. After that `instance.auto_start` is applied, so that a host never starts an instance whose saves have not arrived
 7. If `EXPORT_HOST` is set and matches the number N in the folder name `clusterio-host-N`, `export-data` runs once before starting the first instance on that host (requires game client)
 8. Instances are **started automatically** by default (override with `instance.auto_start: false` in `instance.json`)
 
-Seeding first waits up to `HOST_WAIT_SECONDS` (default 75) for `HOST_COUNT` hosts to connect.
+The controller is healthy before this begins, so hosts that wait for it can start.
+Seeding first waits up to `HOST_WAIT_SECONDS` (default 75) for `HOST_COUNT` hosts to connect,
+and for each host with a name of its own that has a folder in `seed-data/hosts`.
 A host that is still not connected when its instances come up (one that downloads the game
-client first takes minutes) gets no instance yet. When those are the only failures, the
-controller becomes healthy and seeding runs once more in the background: it waits up to
+client first takes minutes) gets no instance yet. When those are the only failures,
+seeding runs once more in the background: it waits up to
 `SEED_RETRY_WAIT_SECONDS` (default 1800, `0` turns this off) for `HOST_COUNT` hosts, seeds
 the instances of the hosts that are connected then, and writes `.seed-complete` if nothing
 failed. The wait ends only when all `HOST_COUNT` hosts are connected, so one host that
@@ -158,11 +160,11 @@ The folder name **must exactly match** the container hostname:
 The folder name is not a host id: since Clusterio 2.1 the controller assigns host ids. Seeding
 resolves each folder to the host it assigns instances to, in this order:
 
-1. the id the folder's token file (`/clusterio/tokens/<folder>.token`) was issued for, if that host is registered;
-2. the only registered host with that name;
-3. id N for `clusterio-host-N` (hosts of clusters set up before Clusterio 2.1).
+1. The ID in `/clusterio/tokens/<folder>.token`, if that host is registered.
+2. The only registered host with that name.
 
-If none matches, seeding logs `ERROR: no registered host matches seed folder '…'` and skips
+If the name is missing or ambiguous and the token cannot identify a registered host,
+seeding logs `ERROR: no registered host matches seed folder '…'` and skips
 that folder's instances. If the controller's host list cannot be read, it logs
 `ERROR: could not list the controller's hosts, so seed folder '…' has no host to go to` and
 skips them too. The number N in the folder name is still what `EXPORT_HOST` matches.
@@ -204,20 +206,20 @@ seed-data/
 
 Place a native Clusterio `instance.json` in your instance folder to configure server settings, plugins, and behavior. This is the same format Clusterio uses internally.
 
-You can export an existing instance's config from the Web UI or copy one from a running container:
+Any valid JSON works, however it is laid out. You can copy the config of an existing instance from a running container, in PowerShell or bash:
 
 ```bash
-# Export from a running instance
 docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.json > seed-data/hosts/clusterio-host-1/MyInstance/instance.json
 ```
+
+Windows PowerShell 5.1 garbles letters such as "ö" in the copy. PowerShell 7 and bash do not.
 
 ### Example instance.json
 
 ```json
 {
   "instance.auto_start": true,
-  "factorio.version": "2.1.8",
-  "factorio.game_port": 34198,
+  "factorio.version": "stable",
   "factorio.settings": {
     "name": "My Server",
     "description": "A Factorio server",
@@ -230,6 +232,19 @@ docker exec clusterio-host-1 cat /clusterio/data/instances/MyInstance/instance.j
   "subspace_storage.load_plugin": false
 }
 ```
+
+> **`factorio.version`**: This example explicitly chooses the stable game channel.
+> The shipped examples omit this field to inherit `FACTORIO_VERSION` or the
+> [release track](../README.md#choose-a-release-track). Clusterio resolves a channel each
+> time the game starts. A partial version like `2.1` can select an experimental build.
+> A headless host downloads the requested version. A full client host checks for updates
+> at host startup. [Refresh the client](asset-export.md#updating-a-cached-client) if a new
+> stable release appeared while it was running. Editing a seed does not update an existing game.
+
+> **Game port**: leave `factorio.game_port` out. Each instance then gets a free port of its host,
+> starting at 34100 for `clusterio-host-1` and 34200 for `clusterio-host-2`. The compose file
+> opens the first ten of them (`34100-34109`). An eleventh instance on a host runs, but nobody can
+> reach it until you open more ports there.
 
 > **`subspace_storage`**: an instance that loads this plugin refuses to start unless its mod
 > pack contains the `subspace_storage` mod. Either set
@@ -250,7 +265,7 @@ shows the values in effect. For example:
 
 | Field | Notes |
 |-------|-------|
-| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. |
+| `factorio.enable_lua_udp` | UDP messaging between the host and the Factorio server. Required by plugins that declare the `LuaUdp` feature. Needs Factorio 2.1.10 or newer. |
 | `factorio.lua_udp_port` | Port on localhost inside the host container — no Compose port mapping is needed. Give each instance on a host a different port if you set it. |
 | `player_sync.sync_controller`, `sync_force`, `sync_appearance`, `sync_inventories`, `sync_logistics`, `sync_quick_bar`, `sync_settings`, `sync_recipe_notifications` | Choose which parts of a player Player Sync covers on this instance. |
 | `instance.restart_after_crash` | Start the instance again when it crashes. |
@@ -273,7 +288,11 @@ The following fields are **automatically skipped** during seeding because they a
 
 All other fields (server settings, plugin toggles, factorio version, etc.) are applied via the Clusterio API.
 
-> **Tip:** `instance.auto_start` is both applied to the instance config via the API and used to decide whether to start the instance after seeding. On subsequent restarts, Clusterio's built-in auto-start mechanism takes over.
+A setting of a plugin that the cluster does not have is reported as a `WARNING` and skipped. Any
+other setting that Clusterio refuses is an `ERROR`, and the instance does not start without it
+(see [Troubleshooting](#instancejson-was-refused)).
+
+> **Tip:** `instance.auto_start` is both applied to the instance config via the API and used to decide whether to start the instance after seeding. On subsequent restarts, Clusterio's built-in auto-start mechanism takes over. Without it in the file, seeding starts the instance once, and later restarts of the host do not.
 
 ## Usage
 
@@ -323,13 +342,38 @@ All other fields (server settings, plugin toggles, factorio version, etc.) are a
   host has no token yet (is `HOST_COUNT` at least N?) or never registered; `ERROR: could not
   list the controller's hosts` means the controller did not answer `host list`
 
+### instance.json was refused
+
+- `ERROR: …/instance.json can't be used, so instance '…' is not seeded: <reason>`: the file is
+  not valid JSON, or `instance.auto_start` is not `true` or `false`. Nothing was created.
+  Correct the file and restart the controller
+- `ERROR: setting '…' of '…' failed`, followed by Clusterio's reason: the instance was created,
+  but it gets no host and does not start. Correct the file and restart the controller: seeding
+  applies all settings again and continues with the same instance
+- `WARNING: '…' was started before all settings of … were applied.`: somebody assigned and started
+  the instance in the meantime. Seeding leaves it as it is
+- `WARNING: '…' was started before seeding had finished it, and has no host now.`: seeding leaves
+  it as it is. Assign it to a host by hand
+
+### A save did not arrive
+
+- `NOT starting '…': a save is missing, so it would create a new world.`: a save upload failed,
+  with the reason above that line. The instance does not start, not even with its host. The next
+  start of the controller uploads the missing save. To do that, restart the controller
+- `WARNING: a save of '…' never arrived, but somebody has started the instance or given it another
+  save since then.`: seeding leaves that instance as it is. A seed save
+  uploaded now would be the newest one, and an instance loads its newest save. Upload it by hand
+  if you want it: `… instance save upload <instance> <file>`
+
+What seeding has begun and not finished is noted in `/clusterio/data/.seed-unfinished`, one file
+per instance.
+
 ### A seeding command got no answer
 
 - `ERROR: … got no answer within …s; stopped waiting. The controller may still have applied it.`:
   the controller did not answer an `instance create`, an `instance assign` (60 s) or a save
-  upload (300 s) in time. Seeding is retried on the next controller start. It skips an
-  instance that exists and has a host, so check its saves first; an instance an unanswered
-  `instance create` made has no host and is reported as below
+  upload (300 s) in time. The next controller start continues with that instance: it creates no
+  second one, and it uploads a save only if it is not there yet
 - `ERROR: could not list the controller's instances, so cannot tell whether '…' exists. Not
   creating it.`: the controller did not answer `instance list` (60 s). Nothing was created
   for that instance; the next controller start tries again
@@ -354,7 +398,7 @@ All other fields (server settings, plugin toggles, factorio version, etc.) are a
 
 - `ERROR: instance '…' exists but has no host. Seeding leaves it as it is: assign it to a
   host by hand, or delete it and restart the controller so seeding creates it again.`: an
-  instance with the seed folder's name exists and is not assigned. Seeding does not
+  instance with the seed folder's name exists, was not begun by seeding, and is not assigned. Seeding does not
   configure, assign, upload to or start it, and `.seed-complete` is not written while it
   stays that way. Assign it with
   `docker exec clusterio-controller npx clusterioctl --config /clusterio/tokens/config-control.json instance assign <instance> <host-id>`

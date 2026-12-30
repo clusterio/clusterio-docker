@@ -2,7 +2,8 @@
 # Gives the images `main` published for one commit a second tag, without building anything.
 # Run by .github/workflows/release-pin.yml when a revision pin tag is pushed.
 #
-#   pin-main-images.sh <tag> <commit sha> <image>...
+#   pin-main-images.sh [--promote-stable] <tag> <commit sha> <image>...
+# Promotion reads the immutable release pins, even if :main has since moved.
 #
 # For every <image>, <image>:main must have been built from <commit sha> (its
 # org.opencontainers.image.revision label). Nothing is tagged unless that holds for all of
@@ -10,9 +11,21 @@
 # name the same digest. A <tag> that already names another image is refused.
 set -euo pipefail
 
-[ "$#" -ge 3 ] || { echo "usage: pin-main-images.sh <tag> <commit sha> <image>..." >&2; exit 2; }
+promote=false
+if [ "${1:-}" = --promote-stable ]; then promote=true; shift; fi
+[ "$#" -ge 3 ] || { echo "usage: pin-main-images.sh [--promote-stable] <tag> <commit sha> <image>..." >&2; exit 2; }
 TAG=$1 COMMIT=$2; shift 2
+[[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?\.r[1-9][0-9]*$ ]] || {
+  echo "::error::Expected a Clusterio revision pin." >&2; exit 2;
+}
 SOURCE_TAG=main
+if $promote; then
+  [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.r[1-9][0-9]*$ ]] || {
+    echo "::error::A prerelease cannot become stable." >&2; exit 2;
+  }
+  SOURCE_TAG=$TAG
+  TAG=stable
+fi
 ERRORS=$(mktemp)
 trap 'rm -f "$ERRORS"' EXIT
 
@@ -33,7 +46,7 @@ for image in "$@"; do
   revision=$(revision_of "$image@$digest") \
     || { echo "::error::Could not read the labels of $image@$digest." >&2; exit 1; }
   if [ "$revision" != "$COMMIT" ]; then
-    echo "::error::$image:$SOURCE_TAG was built from commit '${revision:-unknown}', not from $COMMIT. A revision pin can only be cut from the commit ':$SOURCE_TAG' was last published from: tag that commit, or wait for this commit's main run to publish and run this job again." >&2
+    echo "::error::$image:$SOURCE_TAG was built from commit '${revision:-unknown}', not from $COMMIT. Check the source tag and its publication run." >&2
     failed=1
   fi
   # Only the registry's "not found" means the pin tag is free. Any other failure to read
@@ -47,7 +60,7 @@ for image in "$@"; do
       exit 1
     fi
   fi
-  if [ -n "$existing" ] && [ "$existing" != "$digest" ]; then
+  if ! $promote && [ -n "$existing" ] && [ "$existing" != "$digest" ]; then
     echo "::error::$image:$TAG already names $existing. A pin is immutable: use the next .rN." >&2
     failed=1
   fi

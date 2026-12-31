@@ -19,13 +19,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Target production revision pin (e.g. 2.1.2.r8)"
-        required: true
+        description: "Optional target revision pin (e.g. 2.1.2.r8; leave blank to auto-increment next .rN)"
+        required: false
+        default: ""
         type: string
       exp_number:
-        description: "Experimental attempt number (creates <tag>-exp.<N>, default 1)"
+        description: "Optional experimental attempt number (leave blank to auto-increment next -exp.N)"
         required: false
-        default: "1"
+        default: ""
         type: string
       commit:
         description: "Exact commit SHA on main to promote (blank = current main HEAD)"
@@ -112,12 +113,9 @@ jobs:
 
           V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
           test -n "$V" || { echo "::error::Could not resolve CLUSTERIO_VERSION from Dockerfile.host."; exit 1; }
-          [[ "$INPUT_TAG" == "$V".r* && "${INPUT_TAG#"$V".r}" =~ ^[1-9][0-9]*$ ]] \
-            || { echo "::error::Expected tag '$V.r<N>' (got '$INPUT_TAG')."; exit 1; }
-          [[ "$INPUT_EXP" =~ ^[1-9][0-9]*$ ]] \
-            || { echo "::error::Expected positive integer exp_number (got '$INPUT_EXP')."; exit 1; }
-
-          EXP_TAG="${INPUT_TAG}-exp.${INPUT_EXP}"
+          RESOLVED=$(git tag --list | bash .github/scripts/resolve-next-pin.sh "$V" "$INPUT_TAG" "$INPUT_EXP")
+          INPUT_TAG=$(printf '%s\n' "$RESOLVED" | sed -nE 's/^tag=//p')
+          EXP_TAG=$(printf '%s\n' "$RESOLVED" | sed -nE 's/^exp_tag=//p')
           for tag in "$EXP_TAG" "$INPUT_TAG"; do
             if git show-ref --verify --quiet "refs/tags/$tag" && [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$COMMIT" ]; then
               echo "::error::Git tag $tag already names a different commit."

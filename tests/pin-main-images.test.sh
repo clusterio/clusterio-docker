@@ -271,6 +271,16 @@ resolve push tags/9.9.9.r3-exp.13 "$candidate" "$candidate" || fail "lightweight
 resolve workflow_dispatch heads/main "$tip" "$tip" 9.9.9.r4 1 || fail "manual default commit refused"
 grep -qx "commit=$tip" "$WORK/outputs" || fail "manual run missed the main tip"
 
+echo "14b: manual dispatch with blank tag and exp_number auto-increments next .rN and -exp.M"
+git tag 9.9.9.r2 "$candidate"
+git tag 9.9.9.r3-exp.14 "$candidate"
+resolve workflow_dispatch heads/main "$tip" "$tip" "" "" || fail "blank auto-increment dispatch refused"
+printf 'commit=%s\ntag=9.9.9.r3\nexp_tag=9.9.9.r3-exp.15\nclusterio_version=9.9.9\n' "$tip" > "$WORK/expected_auto"
+cmp "$WORK/expected_auto" "$WORK/outputs" || fail "auto-increment resolved wrong next pin/exp"
+resolve workflow_dispatch heads/main "$tip" "$tip" 9.9.9.r5 "" || fail "explicit tag with blank exp_number refused"
+printf 'commit=%s\ntag=9.9.9.r5\nexp_tag=9.9.9.r5-exp.1\nclusterio_version=9.9.9\n' "$tip" > "$WORK/expected_override"
+cmp "$WORK/expected_override" "$WORK/outputs" || fail "explicit tag override resolved wrong exp_number"
+
 echo "15: malformed, changed, unrelated and unverified tags cannot reach approval"
 for name in 9.9.9.r3 9.9.9.r3-exp.0 9.9.9.r0-exp.1 9.9.9.r3-exp.01 9.9.9.r3-exp.1junk 8.8.8.r3-exp.1; do
   git tag "$name" "$candidate"

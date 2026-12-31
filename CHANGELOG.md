@@ -11,6 +11,14 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2026-12-31
+
+- **Promote release can number previews automatically.** When running the workflow
+  manually from `main`, leave `tag` blank to pick the next revision (`.rN`) for the
+  current Clusterio version. Leave `exp_number` blank to pick the next experimental
+  attempt (`-exp.M`) for that revision. You can still specify either value or push
+  an explicit experimental tag. Both approval steps still apply.
+
 ## 2026-12-30
 
 - **Start Promote release with an experimental tag.** Push a new tag such as

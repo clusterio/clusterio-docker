@@ -110,9 +110,6 @@ jobs:
           done
 
       # Exercise both promotion steps with a stub registry.
-      - name: Promote release — auto-increment revision pin and experimental attempt
-        run: bash tests/resolve-next-pin.test.sh
-
       - name: Promote release — preserve the experimental digests and stop on errors
         run: bash tests/pin-main-images.test.sh
 

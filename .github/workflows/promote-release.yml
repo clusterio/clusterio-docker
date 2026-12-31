@@ -113,9 +113,36 @@ jobs:
 
           V=$(sed -nE 's/^ARG CLUSTERIO_VERSION=([^[:space:]]+).*/\1/p' Dockerfile.host | head -1)
           test -n "$V" || { echo "::error::Could not resolve CLUSTERIO_VERSION from Dockerfile.host."; exit 1; }
-          RESOLVED=$(git tag --list | bash .github/scripts/resolve-next-pin.sh "$V" "$INPUT_TAG" "$INPUT_EXP")
-          INPUT_TAG=$(printf '%s\n' "$RESOLVED" | sed -nE 's/^tag=//p')
-          EXP_TAG=$(printf '%s\n' "$RESOLVED" | sed -nE 's/^exp_tag=//p')
+          if [ -z "$INPUT_TAG" ]; then
+            MAX_R=0
+            while IFS= read -r t; do
+              if [[ "$t" == "$V".r* ]]; then
+                REST="${t#"$V".r}"
+                if [[ "$REST" =~ ^[1-9][0-9]*$ ]] && (( REST > MAX_R )); then
+                  MAX_R=$REST
+                fi
+              fi
+            done <<< "$(git tag --list)"
+            INPUT_TAG="${V}.r$((MAX_R + 1))"
+          fi
+          [[ "$INPUT_TAG" == "$V".r* && "${INPUT_TAG#"$V".r}" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::Expected tag '$V.r<N>' (got '$INPUT_TAG')."; exit 1; }
+          if [ -z "$INPUT_EXP" ]; then
+            MAX_EXP=0
+            while IFS= read -r t; do
+              if [[ "$t" == "${INPUT_TAG}-exp."* ]]; then
+                REST="${t#"${INPUT_TAG}-exp."}"
+                if [[ "$REST" =~ ^[1-9][0-9]*$ ]] && (( REST > MAX_EXP )); then
+                  MAX_EXP=$REST
+                fi
+              fi
+            done <<< "$(git tag --list)"
+            INPUT_EXP="$((MAX_EXP + 1))"
+          fi
+          [[ "$INPUT_EXP" =~ ^[1-9][0-9]*$ ]] \
+            || { echo "::error::Expected positive integer exp_number (got '$INPUT_EXP')."; exit 1; }
+
+          EXP_TAG="${INPUT_TAG}-exp.${INPUT_EXP}"
           for tag in "$EXP_TAG" "$INPUT_TAG"; do
             if git show-ref --verify --quiet "refs/tags/$tag" && [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$COMMIT" ]; then
               echo "::error::Git tag $tag already names a different commit."

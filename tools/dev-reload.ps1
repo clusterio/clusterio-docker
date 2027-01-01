@@ -123,7 +123,6 @@ function Find-WorkspacePackageManager([string]$Dir) {
 }
 
 function Test-ContainerDevWebReload([string]$Container) {
-    if ($DryRun) { return $true }
     $envLines = & docker inspect --format "{{range .Config.Env}}{{println .}}{{end}}" $Container 2>$null
     if ($LASTEXITCODE -ne 0) { return $false }
     return ($envLines -contains "CLUSTERIO_DEV_WEB_RELOAD=true")
@@ -219,7 +218,11 @@ if (-not $DryRun) {
 # 5. Reload only the minimal layer
 switch ($Layer) {
     "web" {
-        if (Test-ContainerDevWebReload $ControllerContainer) {
+        if ($DryRun) {
+            Write-Step "Dry run — CLUSTERIO_DEV_WEB_RELOAD on $ControllerContainer is unverified (Docker not inspected)."
+            Write-Host "[dry-run] If CLUSTERIO_DEV_WEB_RELOAD=true: skip controller restart (hard-refresh browser to load new bundle; requires mounted or staged dist/web)." -ForegroundColor Yellow
+            Write-Host "[dry-run] Otherwise: docker restart $ControllerContainer (hosts stay up)." -ForegroundColor Yellow
+        } elseif (Test-ContainerDevWebReload $ControllerContainer) {
             Write-Step "CLUSTERIO_DEV_WEB_RELOAD=true detected on $ControllerContainer — skipping controller restart (hard-refresh browser to load new bundle)"
         } else {
             Write-Step "CLUSTERIO_DEV_WEB_RELOAD is not enabled on $ControllerContainer — restarting controller to reload dist/web/manifest.json"

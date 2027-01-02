@@ -25,7 +25,9 @@ const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
 const run="cd-smoke-"+randomUUID().slice(0,12), label="clusterio-docker.smoke";
 const directory=resolve("ci-artifacts",run); mkdirSync(directory,{recursive:true});
 const report={schemaVersion:2,run,startedAt:new Date().toISOString(),checks:[],cases:[],coverageComplete:false,cleanup:false,
-  options, harnessSha256:createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex")};
+  options, harnessSha256:createHash("sha256")
+    .update(readFileSync(new URL(import.meta.url)))
+    .update(readFileSync(new URL("./smoke-coverage.cjs",import.meta.url))).digest("hex")};
 const volumes=[], containers=[];
 let network=false;
 const redact=value=>String(value).replace(/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,"[REDACTED]");
@@ -115,9 +117,12 @@ async function hostReady(name) {
   await health(name);
   assert.match(logsOf(name),/Started host/,name+" is reported healthy but never logged that it started");
 }
-async function restartHost(env={},extraHook,dataVolume) {
+function stopHost() {
   // Stopped before it is removed, so the controller sees the old session close.
   if(containers.includes(host)) {docker("stop","-t","60",host);remove(host);}
+}
+async function restartHost(env={},extraHook,dataVolume) {
+  stopHost();
   create(host,report.images.host,hostArgs(env,dataVolume));copyHook(host);
   if(extraHook)docker("cp",extraHook,host+":/etc/clusterio/pre-start.d/20-case.sh");
   docker("start",host);await hostReady(host);
@@ -132,8 +137,17 @@ function previousImage(role) {
 async function scenario(name,fn) {
   if(options.case!=="all" && options.case!==name) return;
   const entry={name,status:"running",startedAt:new Date().toISOString()};report.cases.push(entry);
-  try{await fn();entry.status="passed";check(name);}catch(error){entry.status="failed";throw error;}
-  finally{entry.finishedAt=new Date().toISOString();}
+  try {
+    await fn();
+    entry.status="passed";check(name);
+  } catch(error) {
+    entry.status="failed";
+    entry.error=redact(error.stack);
+    console.error("FAIL: "+name+"\n"+entry.error);
+  } finally {
+    entry.finishedAt=new Date().toISOString();
+  }
+  return entry;
 }
 try {
   report.images=Object.fromEntries([["controller",controllerImage],["host",hostImage]].map(([role,image])=>
@@ -171,14 +185,48 @@ try {
   } else report.packageCheck="skipped: base-image acceptance; packaged plugin tested separately";
   report.consumerImage=consumer;
   docker("network","create","--label",label+"="+run,run);network=true;
-  for(const suffix of ["controller-data","controller-logs","controller-mods","controller-static","controller-tokens","host-data","host-logs"]) {
-    const name=run+"-"+suffix;docker("volume","create","--label",label+"="+run,name);volumes.push(name);
-  }
   async function startController(hostCount) {create(ctl,consumer,ctlArgs(hostCount));copyHook(ctl);docker("start",ctl);await health(ctl);}
-  await startController();await restartHost();
-  assert.equal(local(host,"host","config","show","host.name"),"persisted-operator-name");
-  assert.equal(local(host,"host","config","show","host.allow_remote_updates"),"false");
-  await scenario("lifecycle",async()=>{
+
+  // Only cases that reuse this cluster depend on its health. Standalone cases
+  // have their own containers and volumes and can still run after a failure.
+  let clusterFailure;
+  async function clusterScenario(name,fn,{isolatedHost=false}={}) {
+    if(options.case!=="all" && options.case!==name) return;
+    if(clusterFailure) {
+      report.cases.push({name,status:"unverified",reason:"Shared cluster failed in "+clusterFailure});
+      return;
+    }
+    let ready=false;
+    const entry=await scenario(name,async()=>{
+      if(!containers.includes(ctl)) {
+        for(const suffix of ["controller-data","controller-logs","controller-mods","controller-static","controller-tokens","host-data","host-logs"]) {
+          const volume=run+"-"+suffix;
+          docker("volume","create","--label",label+"="+run,volume);volumes.push(volume);
+        }
+        await startController();await restartHost();
+      }
+      ready=true;
+      await fn();
+    });
+    if(entry.status==="failed" && (!ready || !isolatedHost)) clusterFailure=name;
+  }
+
+  // Copy only the stopped host's saved settings and hook marker. The baseline
+  // stays read-only and its credentials never pass through the Docker client.
+  async function hostConfigScenario(name,fn) {
+    await clusterScenario(name,async()=>{
+      stopHost();
+      const volume=run+"-"+name+"-data";
+      docker("volume","create","--label",label+"="+run,volume);volumes.push(volume);
+      docker("run","--rm","--label",label+"="+run,"--network","none",
+        "-v",run+"-host-data:/baseline:ro","-v",volume+":/case","--entrypoint","cp",report.images.host,
+        "-p","/baseline/config-host.json","/baseline/hook-calls","/case/");
+      await fn((env,hook)=>restartHost(env,hook,volume));
+    },{isolatedHost:true});
+  }
+  await clusterScenario("lifecycle",async()=>{
+    assert.equal(local(host,"host","config","show","host.name"),"persisted-operator-name");
+    assert.equal(local(host,"host","config","show","host.allow_remote_updates"),"false");
     for(const dir of ["data","mods","static","logs"])
       docker("exec","--user","clusterio",ctl,"sh","-c","printf retained > /clusterio/"+dir+"/keep");
     // Model a restore that changed the owner of an existing log even though
@@ -275,7 +323,7 @@ try {
     assert.equal(local(setup,"controller","config","show","controller.name"),"kept-name");
     remove(setup);
   });
-  await scenario("shutdown",async()=>{
+  await clusterScenario("shutdown",async()=>{
     // Changed well inside the 60s autosave interval, so only a graceful stop can persist it.
     const name="graceful-"+run;
     control("controller","config","set","controller.name",name);
@@ -285,25 +333,25 @@ try {
       return {target,ms:Date.now()-started,exitCode:JSON.parse(docker("inspect",target))[0].State.ExitCode,
         text:String(logs.stdout)+String(logs.stderr)};
     };
-    const assertGraceful=result=>{
+    for(const target of [ctl,host]) {
+      const result=stop(target);
       assert.match(result.text,/Caught termination, shutting down/,result.target+" did not receive SIGTERM");
       assert.equal(result.exitCode,0,result.target+" exited "+result.exitCode+" after "+result.ms+"ms instead of shutting down cleanly");
-    };
-    for(const target of [ctl,host]) assertGraceful(stop(target));
+    }
     docker("start",ctl);await health(ctl);
     assert.equal(local(ctl,"controller","config","show","controller.name"),name);
-    // Control: a host whose shutdown rejects must fail the same check.
-    // Preload the ESM fault with --import.
+    // A failure during shutdown must reach the container exit code.
     const fault=run+"-fault-host", preload=join(directory,"fail-shutdown.mjs");
     writeFileSync(preload,'import Host from "/clusterio/node_modules/@clusterio/host/dist/node/src/Host.js";\nHost.prototype.shutdown=async()=>{throw new Error("injected shutdown failure");};\n');
     create(fault,report.images.host,[...hostArgs(),"-e","NODE_OPTIONS=--import /tmp/fail-shutdown.mjs"]);
     copyHook(fault);docker("cp",preload,fault+":/tmp/fail-shutdown.mjs");docker("start",fault);await health(fault);
     const failed=stop(fault);remove(fault);
     assert.match(failed.text,/Error during shutdown/,"the shutdown fault was not injected");
-    assert.throws(()=>assertGraceful(failed),/exited 1 /,"a failed shutdown must not pass as graceful");
+    assert.match(failed.text,/Caught termination, shutting down/);
+    assert.equal(failed.exitCode,1,"a failed shutdown must not pass as graceful");
     docker("start",host);await health(host);
   });
-  await scenario("stale-lock",async()=>{
+  await clusterScenario("stale-lock",async()=>{
     // A killed host leaves its lock naming PID 1, which is the restarted host itself. Before
     // Clusterio 2.1 that lock never counted as stale; 2.1 compares the process start time
     // too. The entrypoint removes it either way, and says so.
@@ -317,63 +365,63 @@ try {
     remove(host);create(host,report.images.host,hostArgs());docker("start",host);await hostReady(host);
     assert.match(logsOf(host),/Removing stale host lock file\(s\) from a previous run/,"the entrypoint did not remove the lock");
   });
-  await scenario("rotation",async()=>{
+  await hostConfigScenario("rotation",async restart=>{
     // Clusterio 2.1 cannot issue a second token for a host, so the explicit token belongs to
     // another host: one approved with the admin token, as a remote host's would be.
     const old=token(1), paired=await controllerApi("api/host-pairing",{body:{name:"explicit-token-host"}});
     assert.equal(paired.status,200,"the admin token could not create a host");
     const next=paired.json.token;
     assert.notEqual(hostIdOf(next),hostIdOf(old),"an explicit token must name another host");
-    await restartHost({CLUSTERIO_HOST_TOKEN:next});
+    await restart({CLUSTERIO_HOST_TOKEN:next});
     assert.equal(local(host,"host","config","show","host.controller_token"),next);
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(next)),"the host id must follow the explicit token");
     assert.equal(local(host,"host","config","show","host.name"),"persisted-operator-name");
     // The stale file still exists: explicit environment credentials must win.
     assert.equal(token(1),old);
-    await restartHost({CLUSTERIO_HOST_TOKEN:"",CONTROLLER_URL:"",FACTORIO_PORT_RANGE:""}); // Empty optional values also fall back.
+    await restart({CLUSTERIO_HOST_TOKEN:"",CONTROLLER_URL:"",FACTORIO_PORT_RANGE:""}); // Empty optional values also fall back.
     assert.equal(local(host,"host","config","show","host.controller_token"),old);
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(old)),"the host id must follow the token file");
     control("host","revoke",String(hostIdOf(next)));
     assert.equal(await accepted(next),false,"a revoked host's token must be rejected");
   });
-  await scenario("overrides",async()=>{
-    await restartHost({CONTROLLER_URL:"http://alternate:8080/",FACTORIO_PORT_RANGE:"35100-35199"});
+  await hostConfigScenario("overrides",async restart=>{
+    await restart({CONTROLLER_URL:"http://alternate:8080/",FACTORIO_PORT_RANGE:"35100-35199"});
     assert.equal(local(host,"host","config","show","host.controller_url"),"http://alternate:8080/");
     assert.equal(local(host,"host","config","show","host.factorio_port_range"),"35100-35199");
-    await restartHost({CONTROLLER_URL:null});
+    await restart({CONTROLLER_URL:null});
     assert.equal(local(host,"host","config","show","host.controller_url"),"http://alternate:8080/");
     assert.equal(local(host,"host","config","show","host.factorio_port_range"),"35100-35199");
   });
-  await scenario("saved-identity",async()=>{
-    await restartHost({HOST_NAME:"clusterio-host-99",CONTROLLER_URL:null});
+  await hostConfigScenario("saved-identity",async restart=>{
+    await restart({HOST_NAME:"clusterio-host-99",CONTROLLER_URL:null});
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(token(1))));
     assert.equal(local(host,"host","config","show","host.name"),"persisted-operator-name");
   });
-  await scenario("hook-identity",async()=>{
+  await hostConfigScenario("hook-identity",async restart=>{
     const file=join(directory,"identity.sh");
     // The hook takes over another host's identity: its token, and the id that token names.
     writeFileSync(file,'set -eu\ncli=/clusterio/node_modules/.bin/clusteriohost\ntoken=/clusterio/tokens/clusterio-host-2.token\n"$cli" --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set host.id "$(node /scripts/host-token.cjs id "$token")"\n"$cli" --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set host.controller_token --stdin < "$token"\n"$cli" --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set host.controller_url http://alternate:8080/\n');
-    await restartHost({},file);
+    await restart({},file);
     assert.notEqual(hostIdOf(token(2)),hostIdOf(token(1)));
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(token(2))));
     assert.equal(local(host,"host","config","show","host.controller_url"),"http://alternate:8080/");
-    // Restore both identity and its credential together before following cases.
+    // Restore both identity and its credential together on the same volume.
     writeFileSync(file,readFileSync(file,"utf8").replace("host-2.token","host-1.token"));
-    await restartHost({},file);
+    await restart({},file);
     assert.equal(local(host,"host","config","show","host.id"),String(hostIdOf(token(1))));
   });
-  await scenario("zero-id",async()=>{
-    remove(host);
+  await clusterScenario("zero-id",async()=>{
+    stopHost();
     const name=run+"-zero-id";
     create(name,report.images.host,withHostToken(["-e","HOST_NAME=clusterio-host-01","-e","CONTROLLER_URL=http://controller:8080/",
       "-v",run+"-controller-tokens:/clusterio/tokens:ro"],token(1)));
-    docker("start",name);await health(name);
+    docker("start",name);await hostReady(name);
     // The id comes from the token; the name's number only picks the port range.
     assert.equal(local(name,"host","config","show","host.id"),String(hostIdOf(token(1))));
     assert.equal(local(name,"host","config","show","host.factorio_port_range"),"34100-34199");
     remove(name);await restartHost();
   });
-  await scenario("host-wipe",async()=>{
+  await clusterScenario("host-wipe",async()=>{
     // A host that loses its data volume comes back as the same host, from its token file.
     const before=local(host,"host","config","show","host.id"), known=hosts().map(entry=>entry.id).sort();
     control("instance","create","wipe-"+run);control("instance","assign","wipe-"+run,before);
@@ -386,7 +434,7 @@ try {
     const instance=JSON.parse(control("instance","list","--output","json")).find(entry=>entry.name==="wipe-"+run);
     assert.equal(String(instance.assignedHost),before,"the instance must still be assigned to the host");
   });
-  await scenario("scale-out",async()=>{
+  await clusterScenario("scale-out",async()=>{
     // Raising HOST_COUNT issues the new host's token on the next controller start, and
     // leaves the tokens it already issued alone.
     // Stopped, not killed, as `docker compose up -d` does: hosts the controller created
@@ -402,7 +450,7 @@ try {
     assert.equal(hosts().filter(entry=>entry.name==="clusterio-host-3").length,1,"a restart must not register the host twice");
     await until(()=>hosts().some(entry=>entry.connected),"host reconnecting after the controller restarts");
   });
-  await scenario("controller-wipe",async()=>{
+  await clusterScenario("controller-wipe",async()=>{
     // A wiped controller volume invalidates every host token. The host is started first,
     // as compose does after a controller restart: it has to wait for its token to be
     // issued again and take the new identity without anyone restarting it.
@@ -500,7 +548,7 @@ try {
   });
   // CLUSTERIO_NPM_PLUGINS, from a registry this run owns (tests/npm-registry.cjs serving
   // tests/npm-fixture). Release images only: a custom build refuses it.
-  if(report.hostBuildInfo.clusterioTarget==="release") await scenario("npm-plugins",async()=>{
+  if(report.hostBuildInfo.clusterioTarget==="release") await clusterScenario("npm-plugins",async()=>{
     const registry=run+"-npm-registry", spec="ci_npm_fixture@0.1.0";
     docker("create","--name",registry,"--label",label+"="+run,"--network",run,"--network-alias","npm-registry",
       "--user","clusterio","--entrypoint","node",report.images.host,"/tmp/npm-registry.cjs","/tmp/packages","/clusterio");containers.push(registry);
@@ -514,7 +562,7 @@ try {
     // A legacy dependency mount blocks npm. Recreate with the same data and no mount to recover.
     const env={CLUSTERIO_NPM_PLUGINS:spec,NPM_CONFIG_REGISTRY:"http://npm-registry:4873/"};
     const target="/clusterio/node_modules/ci_npm_fixture_dep";
-    docker("stop","-t","60",host);remove(host);
+    stopHost();
     create(host,report.images.host,[...hostArgs(env),"--tmpfs",target]);docker("start",host);
     assert.equal(await exitCodeOf(host,"mounted dependency"),1);
     const log=logsOf(host);
@@ -558,8 +606,8 @@ try {
     report.cases.push({name:"npm-plugins",status:"unverified",reason:"Needs release-target images"});
     if(options.case==="npm-plugins")throw Error("--case npm-plugins requires release-target images");
   }
-  if(options["previous-host"]) await scenario("upgrade",async()=>{
-    remove(host);
+  if(options["previous-host"]) await clusterScenario("upgrade",async()=>{
+    stopHost();
     const previous=previousImage("host");
     report.previousHostImage=previous;
     const name=run+"-previous-config";
@@ -634,6 +682,8 @@ try {
   }
   const {complete, missing}=caseCoverage(cases,report.cases);
   report.coverageComplete=complete;
+  const failed=report.cases.filter(entry=>entry.status==="failed");
+  if(failed.length) throw Error("Failed acceptance cases: "+failed.map(entry=>entry.name).join(", "));
   if(options.requireComplete && !report.coverageComplete)
     throw Error("--require-complete: cases that did not run: "+[
       ...report.cases.filter(entry=>entry.status!=="passed").map(entry=>entry.name+" ("+entry.reason+")"),

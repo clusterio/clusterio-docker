@@ -855,7 +855,8 @@ jobs:
             h=${pair%:*}; game=${pair#*:}
             RESTARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$h")
             bash .github/scripts/wait-for-log.sh 180 "$h" 'Hosting game at' "$game" "$RESTARTED_AT"
-            # Observe the original ten-second duplicate-start window after readiness.
+            # A game that is stopped and started again does so within seconds of the first start.
+            # Follow logs for ten seconds after readiness to catch that second start.
             # A stream that ends early cannot prove the game stayed up.
             rc=0
             EVENTS=$(timeout 10 docker logs --follow --since "$RESTARTED_AT" "$h" 2>&1) || rc=$?

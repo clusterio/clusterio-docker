@@ -51,7 +51,7 @@ function explicit(env, key) {
   // Match the entrypoint's existing nonempty override convention (including .env templates).
   return env[key] || undefined;
 }
-function plan(values, { fresh, configPath, hostName, factorioDirectory, tokenFile, env }) {
+function connectionSettings({ fresh, configPath, hostName, env }) {
   const writes = new Map();
   if (fresh) {
     writes.set("host.name", hostName);
@@ -69,9 +69,12 @@ function plan(values, { fresh, configPath, hostName, factorioDirectory, tokenFil
       throw new Error("Host number requires an explicit FACTORIO_PORT_RANGE");
     writes.set("host.factorio_port_range", ports ?? start + "-" + (start + 99));
   }
-  const token = explicit(env, "CLUSTERIO_HOST_TOKEN") ??
-    (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf8").trim() : undefined) ??
-    values["host.controller_token"];
+  return writes;
+}
+function plan(values, options, connection = connectionSettings(options)) {
+  const { env, factorioDirectory, tokenFileContents } = options;
+  const writes = new Map(connection);
+  const token = explicit(env, "CLUSTERIO_HOST_TOKEN") ?? tokenFileContents?.trim() ?? values["host.controller_token"];
   if (typeof token !== "string" || !/^[^.\s]+\.[^.\s]+\.[^.\s]+$/.test(token))
     throw new Error("No usable host token: supply CLUSTERIO_HOST_TOKEN or a token file. Configuration was retained.");
   writes.set("host.controller_token", token);
@@ -94,8 +97,12 @@ function reconcile(configPath, factorioDirectory, hostName, tokenFile, env = pro
   if (fresh) cli.create();
   try {
     const values = cli.read(); // Never replace an unreadable saved config with defaults.
-    const writes = plan(values, { fresh, configPath, hostName, factorioDirectory, tokenFile, env });
-    applyChanges(cli, writes);
+    const options = { fresh, configPath, hostName, factorioDirectory, env };
+    // Validate the port range before touching the mount. An override bypasses it entirely.
+    const connection = connectionSettings(options);
+    if (!explicit(env, "CLUSTERIO_HOST_TOKEN") && fs.existsSync(tokenFile))
+      options.tokenFileContents = fs.readFileSync(tokenFile, "utf8");
+    applyChanges(cli, plan(values, options, connection));
   } catch (error) {
     // A file left behind here holds Clusterio's defaults (name "New Host", a relative
     // instances directory, controller on localhost). The next boot would take it for a

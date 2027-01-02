@@ -22,11 +22,19 @@ try {
   assert.equal(cli.read()["host.id"],933475968);
   assert.equal(cli.read()["host.factorio_port_range"],"34800-34899");
   cli.write("host.name","operator name"); cli.write("host.instances_directory",path.join(dir,"custom"));
-  reconcile(config,"/opt/factorio","clusterio-host-1",token,{CLUSTERIO_HOST_TOKEN:jwt(17)});
+  // Reading a directory as the mounted token would fail on Linux. An override bypasses it.
+  reconcile(config,"/opt/factorio","clusterio-host-1",dir,{CLUSTERIO_HOST_TOKEN:jwt(17)});
   assert.equal(cli.read()["host.name"],"operator name");
   assert.equal(cli.read()["host.instances_directory"],path.join(dir,"custom"));
   assert.equal(cli.read()["host.controller_token"],jwt(17));
   assert.equal(cli.read()["host.id"],17);
+  fs.writeFileSync(token,"  "+jwt(19)+"\n");
+  reconcile(config,"/opt/factorio","clusterio-host-1",token,{CLUSTERIO_HOST_TOKEN:""});
+  assert.equal(cli.read()["host.controller_token"],jwt(19));
+  assert.equal(cli.read()["host.id"],19);
+  fs.writeFileSync(token," \n");
+  assert.throws(()=>reconcile(config,"/opt/factorio","clusterio-host-1",token,{}), /No usable host token/);
+  assert.equal(cli.read()["host.controller_token"],jwt(19));
   cli.write("host.id",21); cli.write("host.controller_url","http://effective:8080/");
   assert.equal(effective(config),"21\nhttp://effective:8080/");
   const before=fs.readFileSync(config,"utf8");

@@ -35,17 +35,18 @@ CI runs these in `gates`. They need no Docker daemon or external network access.
 | `seed-controller-config.test.sh` | `scripts/seed-controller-config.sh` | Applies seeded plugin settings via `clusteriocontroller config set`, keeps secret values out of logs, and fails loudly on rejected fields |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
-| `ctl-timeout.test.cjs` | `scripts/*.sh` | Static check for direct controller calls without a timeout. The shell tests separately exercise hung commands |
-| `client-cache.test.cjs` | `scripts/factorio-track.sh`, `scripts/download-client.sh`, example seeds | Track selection and overrides, cache reuse, version pins, offline startup, side-by-side updates and retry after a mismatched archive |
-| `download-client.test.cjs` | `scripts/download-client.sh` | What a game client download does on each answer of a local HTTP server: what is resumed, how long it waits before the next request, and what is sent only once. What is left after unpacking, also from a damaged archive or when the host is stopped |
+| `ctl-timeout.test.cjs` | `scripts/*.sh` | Static check for a timeout and kill grace period on literal npx and .bin controller calls. The seed ordering test exercises hung lookups, changes and uploads |
+| `client-cache.test.cjs` | `scripts/factorio-track.sh`, `scripts/download-client.sh`, example seeds | Track selection and overrides, requested archive URLs, cache reuse, offline pins, side-by-side updates, credential redaction and retry after a mismatched archive |
+| `download-client.test.cjs` | `scripts/download-client.sh` | Loopback curl transfers, premature EOF and resume offsets, recorded retry delays, credential redaction, SIGTERM from inside the wait, and interrupted or damaged installs |
 | `factorio-cache.test.cjs` | `tools/factorio-cache/server.cjs` | Concurrent downloads and refusals, streaming, resume offsets and backoff, sync before publication, and reuse after restart |
-| `host-config.test.cjs` | `scripts/configure-host.cjs` | Which token, id, name and paths a host is configured with |
+| `host-config.test.cjs` | `scripts/configure-host.cjs` | In-memory fresh and saved configuration plans, token precedence including missing and blank files, id repair, paths, ports, retention and pairing responses |
 | `host-token.test.cjs` | `scripts/host-token.cjs` | The host id a token names |
 | `install-npm-plugins.test.cjs` | `scripts/install-npm-plugins.cjs` | Which `CLUSTERIO_NPM_PLUGINS` values are refused, and what makes an install unusable |
 | `install-release.test.cjs` | `scripts/install-release.cjs` | The packages a `CLUSTERIO_PLUGINS` selection installs |
 | `plugin-resolution.test.cjs` | `scripts/check-plugin-resolution.cjs` | A duplicate `@clusterio/lib` is reported |
 | `provision-hosts.test.cjs` | `scripts/provision-hosts.cjs` | Which host tokens are kept, issued or left alone |
 | `smoke-coverage.test.cjs` | `tests/smoke-coverage.cjs` | Complete, partial, missing and unsuccessful case results |
+| `consumer-smoke.test.cjs` | `tests/consumer-smoke.mjs`, `tests/smoke-runner.mjs` | Failed-case logs, report checkpoints, terminal-health fast-fail, and cluster/isolated case dependency isolation |
 | `spritesheet-pixels.test.cjs` | `tests/spritesheet-pixels.cjs` | The icon counter CI's export check uses |
 | `wait-for-log.test.cjs` | `.github/scripts/wait-for-log.sh` | A blocked log writer after a match, early EOF, deadline expiry and instance filtering. Uses Git Bash on Windows |
 
@@ -81,6 +82,13 @@ Options of `tests/consumer-smoke.mjs`, after the controller and host image:
 | `--previous-host <image>` | Run `upgrade`. Without it the case is recorded as unverified |
 | `--previous-controller <image>` | With `--previous-host`, run `cluster-upgrade`. Without both it is recorded as unverified |
 | `--require-complete` | Fail the run when any case is unverified. Not accepted together with `--case` |
+
+The runner starts the shared cluster only for cases that use it. Each of
+`rotation`, `overrides`, `saved-identity` and `hook-identity` starts with its own
+volume copied from the stopped host's saved configuration and hook marker.
+Restarts within a case reuse that volume. A failed case fails the run. If the
+shared cluster fails, dependent cases are marked `unverified` and standalone
+cases still run.
 
 The `npm-plugins` case
 runs on release-target images only and needs no network: it starts `tests/npm-registry.cjs`
@@ -121,9 +129,10 @@ Real host tokens reach containers through the docker client's environment, not a
 | cluster-upgrade | A cluster created by the previous controller and host images (Clusterio 2.1.1 or newer) restarts on the candidates. Both hosts keep their tokens, including the host that never connected. The connected host retains its ID and instance assignment. No host is registered twice. |
 
 The all-cases run also invokes `native-host-config.cjs` inside the host image. It checks
-real CLI reads/writes, invalid numeric writes that return exit code zero, and unreadable
-configuration preservation. Settings are written individually; verification reads once
-after the batch. This is not an atomic configuration transaction.
+real CLI reads and writes, mounted token handling, invalid numeric writes that return
+exit code zero, and unreadable configuration preservation. The host writes settings
+individually and verifies them with one read after the batch. An interrupted batch
+can leave some changes applied.
 
 `coverageComplete` in `result.json` is true only when every listed case passed.
 A successful `--case` run reports `PASS` with `coverageComplete: false`.
@@ -137,8 +146,12 @@ world or client download. `cluster-upgrade` starts the candidates on a controlle
 (hosts, instances), tokens and host configuration written by the previous images; it starts
 no instance. Saves, game data and disaster recovery remain uncovered.
 
-Reports and redacted, bounded logs are under `ci-artifacts/cd-smoke-*/`. Reports identify
-images, BUILD_INFO, harness hash, individual cases and cleanup. Each run owns labelled
+Reports and redacted, bounded logs are under `ci-artifacts/cd-smoke-*/`. Each completed
+case updates `result.json`. Failed cases save `<case>-<container>.log` before the next
+case can replace a container. Final cleanup saves `<container>.log` and writes the
+verdict and cleanup status. A report without a verdict is incomplete.
+Reports identify the images and their BUILD_INFO. `harnessSha256` hashes the bytes of
+`consumer-smoke.mjs`, `smoke-coverage.cjs` and `smoke-runner.mjs` in that order. Each run owns labelled
 containers, volumes and a network; cleanup failure fails the run. A force-killed harness
 may leave labelled resources, so inspect ownership before cleanup. Local images remain
 for inspection.

@@ -13,6 +13,8 @@ images and what they must do. State the Clusterio / Factorio versions when they 
 
 ## 2027-01-02
 
+- Host startup now reads mounted credentials separately from planning configuration
+  changes. Token precedence and saved settings are unchanged. No operator action is needed.
 - CI now checks service health and the full seeded instance list on restart.
   Partial acceptance runs report incomplete coverage. No deployment changes are needed.
 

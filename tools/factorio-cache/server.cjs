@@ -11,6 +11,7 @@ const http = require("node:http");
 const https = require("node:https");
 const path = require("node:path");
 const {pipeline} = require("node:stream/promises");
+// Look up setTimeout at call time so node:test can replace it after this module loads.
 const timers = require("node:timers/promises");
 const tls = require("node:tls");
 

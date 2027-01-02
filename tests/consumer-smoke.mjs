@@ -1,17 +1,12 @@
 // Native container acceptance. All resources belong to this run; no live cluster access.
 import {requireSupportedVersion} from "../scripts/clusterio-packages.cjs";
 import {caseCoverage} from "./smoke-coverage.cjs";
+import {createCaseRunner} from "./smoke-runner.mjs";
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
 import {mkdirSync, writeFileSync, cpSync, readFileSync, renameSync, rmSync} from "node:fs";
 import {resolve, join} from "node:path";
 import {randomUUID, createHash} from "node:crypto";
-
-// An isolated host can be replaced, but its shared cluster must have started.
-export function dependentCase(name,previous) {
-  if(previous?.status==="failed" && (!previous.ready || !previous.isolatedHost))
-    return {name,status:"unverified",reason:"Shared cluster failed in "+previous.name};
-}
 
 const cases=["lifecycle","first-setup","shutdown","stale-lock","rotation","overrides","saved-identity","hook-identity","zero-id","host-wipe","scale-out","controller-wipe","seeded-hosts-later","failures","default-mod-pack","refused-mod","npm-plugins","upgrade","cluster-upgrade"];
 const options = {plugins:"none", case:"all"};
@@ -151,30 +146,17 @@ function previousImage(role) {
   if (role==="controller") report.clusterUpgradeFrom=info.clusterioVersion;
   return image;
 }
-async function scenario(name,fn) {
-  if(options.case!=="all" && options.case!==name) return;
-  const entry={name,status:"running",startedAt:new Date().toISOString()};report.cases.push(entry);
-  try {
-    await fn();
-    entry.status="passed";check(name);
-  } catch(error) {
-    entry.status="failed";
-    entry.error=redact(error.stack);
-    console.error("FAIL: "+name+"\n"+entry.error);
-    // The next case can remove and recreate the host under the same name.
-    for(const container of containers) {
-      try {
-        owned("container",container);
-        captureLog(container,name);
-      } catch(error) {
-        incompleteDiagnostic(name+"-"+container,error.message);
-      }
+function captureFailedCaseLogs(name,errorText) {
+  console.error("FAIL: "+name+"\n"+errorText);
+  // The next case can remove and recreate the host under the same name.
+  for(const container of containers) {
+    try {
+      owned("container",container);
+      captureLog(container,name);
+    } catch(error) {
+      incompleteDiagnostic(name+"-"+container,error.message);
     }
-  } finally {
-    entry.finishedAt=new Date().toISOString();
-    writeReport();
   }
-  return entry;
 }
 async function runCases(controllerImage,hostImage) {
   const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
@@ -217,16 +199,14 @@ async function runCases(controllerImage,hostImage) {
 
   // Only cases that reuse this cluster depend on its health. Standalone cases
   // have their own containers and volumes and can still run after a failure.
-  let previousClusterCase;
-  async function clusterScenario(name,fn,{isolatedHost=false}={}) {
-    if(options.case!=="all" && options.case!==name) return;
-    const blocked=dependentCase(name,previousClusterCase);
-    if(blocked) {
-      report.cases.push(blocked);
-      return;
-    }
-    let ready=false;
-    const entry=await scenario(name,async()=>{
+  const {scenario, clusterScenario} = createCaseRunner({
+    selectedCase: options.case,
+    report,
+    redact,
+    onPass: check,
+    onFail: captureFailedCaseLogs,
+    writeReport,
+    ensureCluster: async () => {
       if(!containers.includes(ctl)) {
         for(const suffix of ["controller-data","controller-logs","controller-mods","controller-static","controller-tokens","host-data","host-logs"]) {
           const volume=run+"-"+suffix;
@@ -234,11 +214,15 @@ async function runCases(controllerImage,hostImage) {
         }
         await startController();await restartHost();
       }
-      ready=true;
-      await fn();
-    });
-    previousClusterCase={name,status:entry.status,ready,isolatedHost};
-  }
+    },
+    isClusterHealthy: async () => {
+      try {
+        return JSON.parse(docker("inspect",ctl))[0].State.Health.Status==="healthy";
+      } catch {
+        return false;
+      }
+    },
+  });
 
   // Copy only the stopped host's saved settings and hook marker. The baseline
   // stays read-only and its credentials never pass through the Docker client.
@@ -720,44 +704,43 @@ async function runCases(controllerImage,hostImage) {
   report.verdict="PASS";
 }
 
-if(import.meta.main) {
-  const [controllerImage, hostImage, ...flags] = process.argv.slice(2);
-  assert.ok(controllerImage && hostImage, "consumer-smoke.mjs CONTROLLER HOST [--plugins names|none] [--case name] [--skip-package] [--require-complete] [--previous-host IMAGE] [--previous-controller IMAGE]");
-  for(let i=0;i<flags.length;i++) {
-    const key=flags[i];
-    if(key==="--skip-package") options.skipPackage=true;
-    else if(key==="--require-complete") options.requireComplete=true;
-    else if(["--plugins","--case","--previous-host","--previous-controller"].includes(key)) {
-      assert.ok(flags[i+1] && !flags[i+1].startsWith("--"), "Missing value for "+key);
-      options[key.slice(2)]=flags[++i];
-    } else throw Error("Unknown option "+key);
+const [controllerImage, hostImage, ...flags] = process.argv.slice(2);
+assert.ok(controllerImage && hostImage, "consumer-smoke.mjs CONTROLLER HOST [--plugins names|none] [--case name] [--skip-package] [--require-complete] [--previous-host IMAGE] [--previous-controller IMAGE]");
+for(let i=0;i<flags.length;i++) {
+  const key=flags[i];
+  if(key==="--skip-package") options.skipPackage=true;
+  else if(key==="--require-complete") options.requireComplete=true;
+  else if(["--plugins","--case","--previous-host","--previous-controller"].includes(key)) {
+    assert.ok(flags[i+1] && !flags[i+1].startsWith("--"), "Missing value for "+key);
+    options[key.slice(2)]=flags[++i];
+  } else throw Error("Unknown option "+key);
+}
+assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
+assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
+mkdirSync(directory,{recursive:true});
+report.harnessSha256=createHash("sha256")
+  .update(readFileSync(new URL(import.meta.url)))
+  .update(readFileSync(new URL("./smoke-coverage.cjs",import.meta.url)))
+  .update(readFileSync(new URL("./smoke-runner.mjs",import.meta.url))).digest("hex");
+writeFileSync(hook,'set -eu\n[ "$(id -u)" -ne 0 ]\n/clusterio/node_modules/.bin/clusterio"$CLUSTERIO_ROLE" --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set "$CLUSTERIO_ROLE.allow_remote_updates" false\nif [ "$CLUSTERIO_ROLE" = host ] && [ ! -e /clusterio/data/hook-calls ]; then\n  /clusterio/node_modules/.bin/clusteriohost --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set host.name persisted-operator-name\nfi\nprintf "hook\\n" >> /clusterio/data/hook-calls\n');
+try {await runCases(controllerImage,hostImage);} catch(error) {report.verdict="FAIL";report.error=redact(error.stack);process.exitCode=1;}
+finally {
+  const errors=[];
+  for(const name of [...containers].reverse()) {
+    try {
+      owned("container",name);
+      try { captureLog(name); } catch(error) { incompleteDiagnostic(name,error.message); }
+      docker("rm","-f",name);
+    } catch(error){errors.push(error.message);}
   }
-  assert.ok(options.case==="all" || cases.includes(options.case), "Unknown acceptance case");
-  assert.ok(!options.requireComplete || options.case==="all", "--require-complete needs every case: drop --case");
-  mkdirSync(directory,{recursive:true});
-  report.harnessSha256=createHash("sha256")
-    .update(readFileSync(new URL(import.meta.url)))
-    .update(readFileSync(new URL("./smoke-coverage.cjs",import.meta.url))).digest("hex");
-  writeFileSync(hook,'set -eu\n[ "$(id -u)" -ne 0 ]\n/clusterio/node_modules/.bin/clusterio"$CLUSTERIO_ROLE" --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set "$CLUSTERIO_ROLE.allow_remote_updates" false\nif [ "$CLUSTERIO_ROLE" = host ] && [ ! -e /clusterio/data/hook-calls ]; then\n  /clusterio/node_modules/.bin/clusteriohost --log-level error --config "$CLUSTERIO_CONFIG_PATH" config set host.name persisted-operator-name\nfi\nprintf "hook\\n" >> /clusterio/data/hook-calls\n');
-  try {await runCases(controllerImage,hostImage);} catch(error) {report.verdict="FAIL";report.error=redact(error.stack);process.exitCode=1;}
-  finally {
-    const errors=[];
-    for(const name of [...containers].reverse()) {
-      try {
-        owned("container",name);
-        captureLog(name);
-        docker("rm","-f",name);
-      } catch(error){errors.push(error.message);}
-    }
-    for(const name of volumes) {try{owned("volume",name);docker("volume","rm",name);}catch(error){errors.push(error.message);}}
-    if(network) {try{owned("network",run);docker("network","rm",run);}catch(error){errors.push(error.message);}}
-    for(const kind of ["container","volume","network"]) {
-      try {assert.equal(docker(...(kind==="container"?["ps","-aq"]:[kind,"ls","-q"]),"--filter","label="+label+"="+run),"");}
-      catch(error){errors.push(error.message);}
-    }
-    report.cleanup=errors.length===0;report.cleanupErrors=errors.map(redact);report.finishedAt=new Date().toISOString();
-    if(!report.cleanup){report.verdict="FAIL";process.exitCode=1;}
-    writeReport();
-    console.log(JSON.stringify({verdict:report.verdict,cases:report.cases,cleanup:report.cleanup,error:report.error,report:join(directory,"result.json")},null,2));
+  for(const name of volumes) {try{owned("volume",name);docker("volume","rm",name);}catch(error){errors.push(error.message);}}
+  if(network) {try{owned("network",run);docker("network","rm",run);}catch(error){errors.push(error.message);}}
+  for(const kind of ["container","volume","network"]) {
+    try {assert.equal(docker(...(kind==="container"?["ps","-aq"]:[kind,"ls","-q"]),"--filter","label="+label+"="+run),"");}
+    catch(error){errors.push(error.message);}
   }
+  report.cleanup=errors.length===0;report.cleanupErrors=errors.map(redact);report.finishedAt=new Date().toISOString();
+  if(!report.cleanup){report.verdict="FAIL";process.exitCode=1;}
+  writeReport();
+  console.log(JSON.stringify({verdict:report.verdict,cases:report.cases,cleanup:report.cleanup,error:report.error,report:join(directory,"result.json")},null,2));
 }

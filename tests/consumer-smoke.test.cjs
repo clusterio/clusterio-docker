@@ -84,16 +84,69 @@ for (const terminalState of ["exited", "dead"]) {
   });
 }
 
-test("a failed isolated host leaves the next cluster case runnable", async () => {
-  const {dependentCase} = await import("./consumer-smoke.mjs");
-  assert.equal(dependentCase("overrides", {name:"rotation", status:"failed", ready:true, isolatedHost:true}), undefined);
-  assert.equal(dependentCase("shutdown", {name:"lifecycle", status:"passed", ready:true, isolatedHost:false}), undefined);
+test("a failed isolated host with a healthy controller leaves the next cluster case runnable", async () => {
+  const {createCaseRunner} = await import("./smoke-runner.mjs");
+  const report = {cases: []};
+  const ran = [];
+  let writes = 0;
+  const {clusterScenario} = createCaseRunner({
+    report,
+    isClusterHealthy: async () => true,
+    writeReport: () => { writes++; },
+  });
+  await clusterScenario("rotation", async () => { ran.push("rotation"); throw new Error("host boom"); }, {isolatedHost: true});
+  await clusterScenario("overrides", async () => { ran.push("overrides"); }, {isolatedHost: true});
+  assert.deepEqual(ran, ["rotation", "overrides"]);
+  assert.deepEqual(report.cases.map(c => [c.name, c.status]), [["rotation", "failed"], ["overrides", "passed"]]);
+  assert.equal(writes, 2);
 });
 
-test("a shared failure or failed cluster setup marks dependents unverified", async () => {
-  const {dependentCase} = await import("./consumer-smoke.mjs");
-  assert.deepEqual(dependentCase("shutdown", {name:"lifecycle", status:"failed", ready:true, isolatedHost:false}),
-    {name:"shutdown", status:"unverified", reason:"Shared cluster failed in lifecycle"});
-  assert.deepEqual(dependentCase("overrides", {name:"rotation", status:"failed", ready:false, isolatedHost:true}),
-    {name:"overrides", status:"unverified", reason:"Shared cluster failed in rotation"});
+test("an isolated host failure when the controller died marks later cluster cases unverified", async () => {
+  const {createCaseRunner} = await import("./smoke-runner.mjs");
+  const report = {cases: []};
+  const ran = [];
+  const {clusterScenario} = createCaseRunner({
+    report,
+    isClusterHealthy: async () => false,
+  });
+  await clusterScenario("rotation", async () => { ran.push("rotation"); throw new Error("controller died"); }, {isolatedHost: true});
+  await clusterScenario("overrides", async () => { ran.push("overrides"); }, {isolatedHost: true});
+  assert.deepEqual(ran, ["rotation"]);
+  assert.deepEqual(report.cases.map(c => [c.name, c.status, c.reason]), [
+    ["rotation", "failed", undefined],
+    ["overrides", "unverified", "Shared cluster failed in rotation"],
+  ]);
+});
+
+test("a shared failure marks dependent cluster cases unverified while standalone cases still run", async () => {
+  const {createCaseRunner} = await import("./smoke-runner.mjs");
+  const report = {cases: []};
+  const ran = [];
+  const {scenario, clusterScenario} = createCaseRunner({report});
+  await clusterScenario("lifecycle", async () => { ran.push("lifecycle"); throw new Error("cluster broken"); });
+  await clusterScenario("shutdown", async () => { ran.push("shutdown"); });
+  await scenario("npm-plugins", async () => { ran.push("npm-plugins"); });
+  assert.deepEqual(ran, ["lifecycle", "npm-plugins"]);
+  assert.deepEqual(report.cases.map(c => [c.name, c.status, c.reason]), [
+    ["lifecycle", "failed", undefined],
+    ["shutdown", "unverified", "Shared cluster failed in lifecycle"],
+    ["npm-plugins", "passed", undefined],
+  ]);
+});
+
+test("failed cluster setup marks subsequent isolated host cases unverified", async () => {
+  const {createCaseRunner} = await import("./smoke-runner.mjs");
+  const report = {cases: []};
+  const ran = [];
+  const {clusterScenario} = createCaseRunner({
+    report,
+    ensureCluster: async () => { throw new Error("controller failed to boot"); },
+  });
+  await clusterScenario("rotation", async () => { ran.push("rotation"); }, {isolatedHost: true});
+  await clusterScenario("overrides", async () => { ran.push("overrides"); }, {isolatedHost: true});
+  assert.deepEqual(ran, []);
+  assert.deepEqual(report.cases.map(c => [c.name, c.status, c.reason]), [
+    ["rotation", "failed", undefined],
+    ["overrides", "unverified", "Shared cluster failed in rotation"],
+  ]);
 });

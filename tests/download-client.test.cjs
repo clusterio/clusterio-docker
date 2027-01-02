@@ -50,16 +50,14 @@ async function download(t, answers, {partial, stopDuringWait = false} = {}) {
   t.after(() => { server.close(); server.closeAllConnections(); });
   const file = path.join(dir, "archive");
   if (partial) fs.writeFileSync(file, partial);
-  // In the background job $$ still names the parent Bash. Signal it on entry,
-  // then block on the original stdin (the download itself reads a here-string).
+  // Send SIGTERM from an external process that keeps running past the 15 s test
+  // timeout so a foreground `sleep` regression blocks the trap and fails the test.
   const child = spawn("bash", ["-c", `set -eo pipefail
 source "$1"
-exec 3<&0
 sleep() {
   echo "$1" >> "$SLEEPS"
   if [[ "$STOP_DURING_WAIT" = yes ]]; then
-    kill -TERM "$$"
-    read -r _ <&3
+    bash -c 'kill -TERM "$1"; exec sleep 20' _ "$$"
   fi
 }
 date() {
@@ -78,7 +76,6 @@ echo "download returned"`, "bash", script, file], {
   for (const stream of [child.stdout, child.stderr]) {
     stream.on("data", data => { output += data; });
   }
-  child.once("exit", () => child.stdin.destroy()); // Release the reader even if the trap failed.
   const [code] = await once(child, "close", {signal: t.signal});
   const read = name => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name)) : null);
   const sleeps = String(read("sleeps") || "").split("\n").filter(Boolean).map(Number);

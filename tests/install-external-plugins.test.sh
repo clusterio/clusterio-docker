@@ -80,4 +80,15 @@ EXTERNAL_PLUGINS_INSTALL_MODE=skip install_external_plugins "$PLUGINS_DIR"
 [ "$(wc -l < "$CHOWN_LOG")" -eq 0 ] || { echo "FAIL: skip mode must not call chown" >&2; exit 1; }
 [ ! -d "$PLUGINS_DIR/demo_plugin/node_modules/@clusterio" ] || { echo "FAIL: skip mode must still remove duplicate @clusterio" >&2; exit 1; }
 
+# 6. The default and explicit always mode install even with a warm auto cache.
+unset EXTERNAL_PLUGINS_INSTALL_MODE
+: > "$NPM_LOG"
+EXTERNAL_PLUGINS_HASH_DIR="$HASH_DIR" install_external_plugins "$PLUGINS_DIR"
+[ "$(wc -l < "$NPM_LOG")" -eq 1 ] || { echo "FAIL: default mode skipped npm" >&2; exit 1; }
+[ ! -d "$PLUGINS_DIR/demo_plugin/node_modules/@clusterio" ] || { echo "FAIL: default mode left duplicates" >&2; exit 1; }
+EXTERNAL_PLUGINS_INSTALL_MODE=always EXTERNAL_PLUGINS_HASH_DIR="$HASH_DIR" install_external_plugins "$PLUGINS_DIR"
+[ "$(wc -l < "$NPM_LOG")" -eq 2 ] || { echo "FAIL: always mode skipped npm on restart" >&2; exit 1; }
+[ "$(wc -l < "$CHOWN_LOG")" -eq 2 ] || { echo "FAIL: expected chown on both starts" >&2; exit 1; }
+[ ! -d "$PLUGINS_DIR/demo_plugin/node_modules/@clusterio" ] || { echo "FAIL: always mode left duplicates" >&2; exit 1; }
+
 echo "PASS: install-external-plugins.test.sh"

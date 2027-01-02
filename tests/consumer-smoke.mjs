@@ -1,5 +1,6 @@
 // Native container acceptance. All resources belong to this run; no live cluster access.
 import {requireSupportedVersion} from "../scripts/clusterio-packages.cjs";
+import {caseCoverage} from "./smoke-coverage.cjs";
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
 import {mkdirSync, writeFileSync, cpSync, readFileSync, rmSync} from "node:fs";
@@ -23,7 +24,7 @@ assert.ok(!options.requireComplete || options.case==="all", "--require-complete 
 const expected=options.plugins==="none"?[]:options.plugins.split(",").sort();
 const run="cd-smoke-"+randomUUID().slice(0,12), label="clusterio-docker.smoke";
 const directory=resolve("ci-artifacts",run); mkdirSync(directory,{recursive:true});
-const report={schemaVersion:2,run,startedAt:new Date().toISOString(),checks:[],cases:[],cleanup:false,
+const report={schemaVersion:2,run,startedAt:new Date().toISOString(),checks:[],cases:[],coverageComplete:false,cleanup:false,
   options, harnessSha256:createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex")};
 const volumes=[], containers=[];
 let network=false;
@@ -631,15 +632,12 @@ try {
     report.cases.push({name:"cluster-upgrade",status:"unverified",reason:"Needs --previous-host and --previous-controller"});
     if(options.case==="cluster-upgrade")throw Error("--case cluster-upgrade requires --previous-host and --previous-controller");
   }
-  // False when a case did not run (status "unverified": this invocation lacked what the case
-  // needs). The verdict stays PASS unless --require-complete asks for every case.
-  // A run of every case also has to hold an entry for each case in the list at the top.
-  const absent=options.case==="all"?cases.filter(name=>!report.cases.some(entry=>entry.name===name)):[];
-  report.coverageComplete=absent.length===0 && report.cases.every(entry=>entry.status==="passed");
+  const {complete, missing}=caseCoverage(cases,report.cases);
+  report.coverageComplete=complete;
   if(options.requireComplete && !report.coverageComplete)
     throw Error("--require-complete: cases that did not run: "+[
       ...report.cases.filter(entry=>entry.status!=="passed").map(entry=>entry.name+" ("+entry.reason+")"),
-      ...absent.map(name=>name+" (no entry in the report)")].join(", "));
+      ...missing.map(name=>name+" (no entry in the report)")].join(", "));
   report.verdict="PASS";
 } catch(error) {report.verdict="FAIL";report.error=redact(error.stack);process.exitCode=1;}
 finally {

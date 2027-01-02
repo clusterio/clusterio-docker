@@ -125,12 +125,12 @@ test("a shared failure marks dependent cluster cases unverified while standalone
   const {scenario, clusterScenario} = createCaseRunner({report});
   await clusterScenario("lifecycle", async () => { ran.push("lifecycle"); throw new Error("cluster broken"); });
   await clusterScenario("shutdown", async () => { ran.push("shutdown"); });
-  await scenario("npm-plugins", async () => { ran.push("npm-plugins"); });
-  assert.deepEqual(ran, ["lifecycle", "npm-plugins"]);
+  await scenario("first-setup", async () => { ran.push("first-setup"); });
+  assert.deepEqual(ran, ["lifecycle", "first-setup"]);
   assert.deepEqual(report.cases.map(c => [c.name, c.status, c.reason]), [
     ["lifecycle", "failed", undefined],
     ["shutdown", "unverified", "Shared cluster failed in lifecycle"],
-    ["npm-plugins", "passed", undefined],
+    ["first-setup", "passed", undefined],
   ]);
 });
 

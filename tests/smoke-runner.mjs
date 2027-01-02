@@ -1,6 +1,6 @@
 // Pure case-sequencing state machine shared by consumer-smoke.mjs and unit tests.
 
-export function dependentCase(name, previous) {
+function dependentCase(name, previous) {
   if (previous?.status === "failed" && (!previous.ready || !previous.isolatedHost)) {
     return {name, status: "unverified", reason: "Shared cluster failed in " + previous.name};
   }

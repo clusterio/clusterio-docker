@@ -57,7 +57,7 @@ source "$1"
 sleep() {
   echo "$1" >> "$SLEEPS"
   if [[ "$STOP_DURING_WAIT" = yes ]]; then
-    bash -c 'kill -TERM "$1"; exec sleep 20' _ "$$"
+    exec bash -c 'kill -TERM "$1"; exec sleep 20' _ "$$"
   fi
 }
 date() {

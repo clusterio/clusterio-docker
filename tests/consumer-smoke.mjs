@@ -218,7 +218,8 @@ async function runCases(controllerImage,hostImage) {
     isClusterHealthy: async () => {
       try {
         return JSON.parse(docker("inspect",ctl))[0].State.Health.Status==="healthy";
-      } catch {
+      } catch(error) {
+        incompleteDiagnostic("cluster-health",error.message);
         return false;
       }
     },

@@ -3,7 +3,7 @@ import {requireSupportedVersion} from "../scripts/clusterio-packages.cjs";
 import {caseCoverage} from "./smoke-coverage.cjs";
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
-import {mkdirSync, writeFileSync, cpSync, readFileSync, rmSync} from "node:fs";
+import {mkdirSync, writeFileSync, cpSync, readFileSync, renameSync, rmSync} from "node:fs";
 import {resolve, join} from "node:path";
 import {randomUUID, createHash} from "node:crypto";
 const [controllerImage, hostImage, ...flags] = process.argv.slice(2);
@@ -110,6 +110,18 @@ const logsOf=name=>{
   const output=spawnSync("docker",["logs",name],{encoding:"utf8",timeout:15000,maxBuffer:8388608});
   return String(output.stdout)+String(output.stderr);
 };
+function captureLog(name,caseName) {
+  const key=caseName ? caseName+"-"+name : name;
+  const output=spawnSync("docker",["logs","--tail","100",name],{encoding:"utf8",timeout:15000,maxBuffer:1048576});
+  writeFileSync(join(directory,key+".log"),redact(String(output.stdout||"")+"\n"+String(output.stderr||"")).slice(-131072));
+  if(output.error || output.status!==0) (report.incompleteDiagnostics??=[]).push(key);
+}
+function writeReport() {
+  // Keep the previous checkpoint readable if the runner is killed mid-write.
+  const file=join(directory,"result.json");
+  writeFileSync(file+".tmp",JSON.stringify(report,null,2)+"\n");
+  renameSync(file+".tmp",file);
+}
 // Healthy means the controller reports the host connected, and a killed container's session
 // can keep that flag up for a minute. The host's own log line is what proves this container
 // connected.
@@ -144,8 +156,18 @@ async function scenario(name,fn) {
     entry.status="failed";
     entry.error=redact(error.stack);
     console.error("FAIL: "+name+"\n"+entry.error);
+    // The next case can remove and recreate the host under the same name.
+    for(const container of containers) {
+      try {
+        owned("container",container);
+        captureLog(container,name);
+      } catch {
+        (report.incompleteDiagnostics??=[]).push(name+"-"+container);
+      }
+    }
   } finally {
     entry.finishedAt=new Date().toISOString();
+    writeReport();
   }
   return entry;
 }
@@ -695,9 +717,7 @@ finally {
   for(const name of [...containers].reverse()) {
     try {
       owned("container",name);
-      const output=spawnSync("docker",["logs","--tail","100",name],{encoding:"utf8",timeout:15000,maxBuffer:1048576});
-      writeFileSync(join(directory,name+".log"),redact(String(output.stdout||"")+"\n"+String(output.stderr||"")).slice(-131072));
-      if(output.error)(report.incompleteDiagnostics??=[]).push(name);
+      captureLog(name);
       docker("rm","-f",name);
     } catch(error){errors.push(error.message);}
   }
@@ -709,6 +729,6 @@ finally {
   }
   report.cleanup=errors.length===0;report.cleanupErrors=errors;report.finishedAt=new Date().toISOString();
   if(!report.cleanup){report.verdict="FAIL";process.exitCode=1;}
-  writeFileSync(join(directory,"result.json"),JSON.stringify(report,null,2)+"\n");
+  writeReport();
   console.log(JSON.stringify({verdict:report.verdict,cases:report.cases,cleanup:report.cleanup,error:report.error,report:join(directory,"result.json")},null,2));
 }

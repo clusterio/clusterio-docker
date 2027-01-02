@@ -46,6 +46,7 @@ CI runs these in `gates`. They need no Docker daemon or external network access.
 | `plugin-resolution.test.cjs` | `scripts/check-plugin-resolution.cjs` | A duplicate `@clusterio/lib` is reported |
 | `provision-hosts.test.cjs` | `scripts/provision-hosts.cjs` | Which host tokens are kept, issued or left alone |
 | `smoke-coverage.test.cjs` | `tests/smoke-coverage.cjs` | Complete, partial, missing and unsuccessful case results |
+| `consumer-smoke.test.cjs` | `tests/consumer-smoke.mjs` | Failed-case logs and report checkpoints before and after cleanup, using a stub Docker client |
 | `spritesheet-pixels.test.cjs` | `tests/spritesheet-pixels.cjs` | The icon counter CI's export check uses |
 | `wait-for-log.test.cjs` | `.github/scripts/wait-for-log.sh` | A blocked log writer after a match, early EOF, deadline expiry and instance filtering. Uses Git Bash on Windows |
 
@@ -145,8 +146,11 @@ world or client download. `cluster-upgrade` starts the candidates on a controlle
 (hosts, instances), tokens and host configuration written by the previous images; it starts
 no instance. Saves, game data and disaster recovery remain uncovered.
 
-Reports and redacted, bounded logs are under `ci-artifacts/cd-smoke-*/`. Reports identify
-images, BUILD_INFO, individual cases and cleanup. `harnessSha256` hashes the bytes of
+Reports and redacted, bounded logs are under `ci-artifacts/cd-smoke-*/`. Each completed
+case updates `result.json`. Failed cases save `<case>-<container>.log` before the next
+case can replace a container. Final cleanup saves `<container>.log` and writes the
+verdict and cleanup status. A report without a verdict is incomplete.
+Reports identify the images and their BUILD_INFO. `harnessSha256` hashes the bytes of
 `consumer-smoke.mjs` followed by `smoke-coverage.cjs`. Each run owns labelled
 containers, volumes and a network; cleanup failure fails the run. A force-killed harness
 may leave labelled resources, so inspect ownership before cleanup. Local images remain

@@ -47,6 +47,7 @@ CI runs these in `gates`. They need no Docker daemon or external network access.
 | `provision-hosts.test.cjs` | `scripts/provision-hosts.cjs` | Which host tokens are kept, issued or left alone |
 | `smoke-coverage.test.cjs` | `tests/smoke-coverage.cjs` | Complete, partial, missing and unsuccessful case results |
 | `spritesheet-pixels.test.cjs` | `tests/spritesheet-pixels.cjs` | The icon counter CI's export check uses |
+| `wait-for-log.test.cjs` | `.github/scripts/wait-for-log.sh` | A blocked log writer after a match, early EOF, deadline expiry and instance filtering. Uses Git Bash on Windows |
 
 ## Docker acceptance
 

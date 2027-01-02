@@ -7,7 +7,8 @@ since=()
 if [[ -n ${5:-} ]]; then since=(--since "$5"); fi
 exec 3< <(exec docker logs --follow "${since[@]}" "$container" 2>&1)
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+# Close the reader first so a follower blocked writing replayed logs can exit.
+trap 'exec 3<&-; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 deadline=$((SECONDS + seconds))
 while (( SECONDS < deadline )) && IFS= read -r -t "$((deadline - SECONDS))" line <&3; do
   if [[ "$line" == *"$message"* && ( -z "$game" || "$line" == *"\"instance_name\":\"$game\""* ) ]]; then

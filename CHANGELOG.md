@@ -11,6 +11,11 @@ pin lists every entry added since the previous pin. Images carry `/clusterio/BUI
 Format: `## YYYY-MM-DD` heading, short bullets. Say what changed for someone running the
 images and what they must do. State the Clusterio / Factorio versions when they change.
 
+## 2027-01-02
+
+- CI now checks service health and the full seeded instance list on restart.
+  Partial acceptance runs report incomplete coverage. No deployment changes are needed.
+
 ## 2026-12-31
 
 - **Promote release can number previews automatically.** When running the workflow

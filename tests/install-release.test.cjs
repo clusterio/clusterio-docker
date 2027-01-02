@@ -4,14 +4,22 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {packages} = require("../scripts/install-release.cjs");
-const {overrides, mismatches, bundled: all, core, peerExcludes} = require("../scripts/clusterio-packages.cjs");
+const {overrides, mismatches, core, peerExcludes} = require("../scripts/clusterio-packages.cjs");
+const all = ["global_chat", "player_sync", "player_auth", "research_sync", "statistics_exporter", "subspace_storage"];
 test("default selection preserves all six bundled plugins", () => {
-  assert.equal(packages("host", "2.1.1").length, 9);
-  for (const name of all) assert.ok(packages("controller", "2.1.1").includes("@clusterio/plugin-" + name + "@2.1.1"));
+  for (const role of ["host", "controller"]) {
+    const expected = [`@clusterio/${role}@2.1.1`, "@clusterio/ctl@2.1.1", "@clusterio/lib@2.1.1",
+      ...all.map(name => `@clusterio/plugin-${name}@2.1.1`)].sort();
+    assert.deepEqual(packages(role, "2.1.1").sort(), expected);
+    assert.deepEqual(packages(role, "2.1.1", "all").sort(), expected);
+  }
 });
 test("minimal and subset use pinned native packages", () => {
   assert.deepEqual(packages("host", "2.1.1", "none"), ["@clusterio/host@2.1.1","@clusterio/ctl@2.1.1","@clusterio/lib@2.1.1"]);
-  assert.equal(packages("controller", "2.1.1", "global_chat,statistics_exporter").length, 5);
+  assert.deepEqual(packages("controller", "2.1.1", "global_chat,statistics_exporter").sort(), [
+    "@clusterio/controller@2.1.1", "@clusterio/ctl@2.1.1", "@clusterio/lib@2.1.1",
+    "@clusterio/plugin-global_chat@2.1.1", "@clusterio/plugin-statistics_exporter@2.1.1",
+  ]);
 });
 test("lib is pinned for every role and selection", () => {
   for (const role of ["host", "controller"]) for (const selection of ["all", "none", "player_sync"])

@@ -11,7 +11,7 @@ const http = require("node:http");
 const https = require("node:https");
 const path = require("node:path");
 const {pipeline} = require("node:stream/promises");
-const {setTimeout: sleep} = require("node:timers/promises");
+const timers = require("node:timers/promises");
 const tls = require("node:tls");
 
 const DOWNLOAD = /^\/get-download\/([\w.-]+)\/([\w-]+)\/([\w-]+)$/;
@@ -21,7 +21,7 @@ const RELEASES_MAX_AGE = 10 * 60e3;
 const RESUMES = 5;
 
 // `lookup` resolves the real addresses, `rewrite` lets the tests send requests elsewhere.
-function createCache({dir, lookup, rewrite = url => url, log = console.log, resumeDelay = 2000}) {
+function createCache({dir, lookup, rewrite = url => url, log = console.log, openFile = fs.promises.open}) {
   const active = new Map();
   let releases = null;
   let releasesLookup = null;
@@ -128,7 +128,7 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
         return {status, headers: keep(response), body: await readBody(response)};
       }
       this.size = size;
-      this.file = await fs.promises.open(this.part, "w+");
+      this.file = await openFile(this.part, "w+");
       this.finished = this.save(url, response);
       this.finished.catch(() => {});
       return null;
@@ -157,7 +157,7 @@ function createCache({dir, lookup, rewrite = url => url, log = console.log, resu
           for (response = null; !response; resumes++) {
             if (resumes >= RESUMES) throw new Error(`${reason}, gave up after ${RESUMES} resumes`);
             log(`${this.name}: ${reason} at ${this.written} of ${this.size} bytes, resuming`);
-            await sleep(resumeDelay * 2 ** resumes);
+            await timers.setTimeout(2000 * 2 ** resumes);
             try {
               response = await ask(url, {headers: {Range: `bytes=${this.written}-`}});
             } catch (error) {

@@ -1,6 +1,10 @@
 # Container acceptance
 
-Fast regressions:
+## Fast regressions
+
+Use Node.js 24 and Bash with GNU coreutils. Run on Linux with curl, tar, xz, Git and
+PowerShell (`pwsh`) for full coverage. Windows skips the Linux client tests.
+The dev-reload tests skip when PowerShell is unavailable.
 
 ```sh
 bash tests/seed-instances-order.test.sh
@@ -14,7 +18,7 @@ bash tests/seed-controller-config.test.sh
 node --test tests/*.test.cjs
 ```
 
-None of these needs Docker or a network. CI runs them in the `gates` job.
+CI runs these in `gates`. They need no Docker daemon or external network access. HTTP fixtures use loopback.
 
 | Test | Script under test | What it covers |
 |---|---|---|
@@ -25,22 +29,27 @@ None of these needs Docker or a network. CI runs them in the `gates` job.
 | `pin-main-images.test.sh` | `.github/scripts/pin-main-images.sh`, `promote-release.yml` | Manual and tag requests, reviewer checks, commit and build validation, digest checks, refusal of direct production pins, workflow failure propagation and retries |
 | `release-notes.test.sh` | `.github/scripts/release-notes.sh` | Changes since the previous stable pin, ignoring experimental tags |
 | `install-external-plugins.test.sh` | `scripts/install-plugins.sh` | `EXTERNAL_PLUGINS_INSTALL_MODE` (`always`, `auto`, `skip`, invalid refusal) and duplicate `node_modules/@clusterio` removal across all modes |
+| `dev-reload.test.cjs` | `tools/dev-reload.ps1` | Offline dry runs and controller restart decisions with and without web reload enabled |
 | `dev-web-manifest-reload.test.cjs` | `scripts/patches/dev-web-manifest-reload.js` | Live `dist/web/manifest.json` refresh on `/api/plugins`, mid-write JSON resilience, idempotency, and safe no-op when upstream changes |
 | `controller-config.test.cjs` | `scripts/controller-config.cjs` | Seeded `config.json` and `plugins/*.json` discovery, `*.example.json` skipping, `${ENV_VAR}` expansion, protected field filtering, and NUL-delimited CLI output |
 | `seed-controller-config.test.sh` | `scripts/seed-controller-config.sh` | Applies seeded plugin settings via `clusteriocontroller config set`, keeps secret values out of logs, and fails loudly on rejected fields |
 | `ctl-config.test.cjs` | `scripts/ctl-config.cjs` | Host connection checks use a private copy and leave the shared admin config unchanged |
 | `ctl-json.test.cjs` | `scripts/ctl-json.cjs` | Reading `clusterioctl --output json` answers |
-| `ctl-timeout.test.cjs` | `scripts/*.sh` | Every `clusterioctl` call to a controller runs under `timeout` |
+| `ctl-timeout.test.cjs` | `scripts/*.sh` | Static check for direct controller calls without a timeout. The shell tests separately exercise hung commands |
 | `client-cache.test.cjs` | `scripts/factorio-track.sh`, `scripts/download-client.sh`, example seeds | Track selection and overrides, cache reuse, version pins, offline startup, side-by-side updates and retry after a mismatched archive |
 | `download-client.test.cjs` | `scripts/download-client.sh` | What a game client download does on each answer of a local HTTP server: what is resumed, how long it waits before the next request, and what is sent only once. What is left after unpacking, also from a damaged archive or when the host is stopped |
-| `factorio-cache.test.cjs` | `tools/factorio-cache/server.cjs` | What the local download cache asks factorio.com for, what it keeps, and what a client gets while a file arrives, after a failure and from the cache |
+| `factorio-cache.test.cjs` | `tools/factorio-cache/server.cjs` | Concurrent downloads and refusals, streaming, resume offsets and backoff, sync before publication, and reuse after restart |
 | `host-config.test.cjs` | `scripts/configure-host.cjs` | Which token, id, name and paths a host is configured with |
 | `host-token.test.cjs` | `scripts/host-token.cjs` | The host id a token names |
 | `install-npm-plugins.test.cjs` | `scripts/install-npm-plugins.cjs` | Which `CLUSTERIO_NPM_PLUGINS` values are refused, and what makes an install unusable |
 | `install-release.test.cjs` | `scripts/install-release.cjs` | The packages a `CLUSTERIO_PLUGINS` selection installs |
 | `plugin-resolution.test.cjs` | `scripts/check-plugin-resolution.cjs` | A duplicate `@clusterio/lib` is reported |
 | `provision-hosts.test.cjs` | `scripts/provision-hosts.cjs` | Which host tokens are kept, issued or left alone |
+| `smoke-coverage.test.cjs` | `tests/smoke-coverage.cjs` | Complete, partial, missing and unsuccessful case results |
 | `spritesheet-pixels.test.cjs` | `tests/spritesheet-pixels.cjs` | The icon counter CI's export check uses |
+| `wait-for-log.test.cjs` | `.github/scripts/wait-for-log.sh` | A blocked log writer after a match, early EOF, deadline expiry and instance filtering. Uses Git Bash on Windows |
+
+## Docker acceptance
 
 Build the release selection you intend to test, then run one acceptance command:
 
@@ -73,7 +82,7 @@ Options of `tests/consumer-smoke.mjs`, after the controller and host image:
 | `--previous-controller <image>` | With `--previous-host`, run `cluster-upgrade`. Without both it is recorded as unverified |
 | `--require-complete` | Fail the run when any case is unverified. Not accepted together with `--case` |
 
-Choose a single case with `--case NAME`. Omitting it runs every case. The `npm-plugins` case
+The `npm-plugins` case
 runs on release-target images only and needs no network: it starts `tests/npm-registry.cjs`
 in a container of the host image, which serves the two packages under `tests/npm-fixture/`
 (a plugin with `@clusterio/*` peer ranges, and its dependency), and points the host at it
@@ -107,6 +116,7 @@ Real host tokens reach containers through the docker client's environment, not a
 | failures | A failed hook prevents server startup |
 | refused-mod | A damaged seed mod is reported with Clusterio's reason, stays out of the mod pack and keeps the setup from being marked as complete; with the file removed, the next start completes it |
 | default-mod-pack | With a `DEFAULT_FACTORIO_VERSION` that Clusterio refuses, the controller becomes healthy, logs the reason and does not mark the setup as complete; with a corrected value the next start creates the mod pack, makes it the default and completes the setup; a third start creates no second one |
+| npm-plugins | Release images only. Tests mount refusal, installation and offline restart against the fixture registry described above |
 | upgrade | The previous image (Clusterio 2.1.1 or newer) writes configuration with a stale host ID using its native CLI. The candidate must use the ID from the token and preserve the other settings and stored files |
 | cluster-upgrade | A cluster created by the previous controller and host images (Clusterio 2.1.1 or newer) restarts on the candidates. Both hosts keep their tokens, including the host that never connected. The connected host retains its ID and instance assignment. No host is registered twice. |
 
@@ -115,12 +125,13 @@ real CLI reads/writes, invalid numeric writes that return exit code zero, and un
 configuration preservation. Settings are written individually; verification reads once
 after the batch. This is not an atomic configuration transaction.
 
-Missing `--previous-host` records upgrade as **unverified**, and `cluster-upgrade` needs both
-`--previous-host` and `--previous-controller`; either gap sets `coverageComplete: false`.
-`coverageComplete` in `result.json` is true when every case ran and passed. A case that did
-not run has status `unverified` and does not change the verdict, unless the run was given
-`--require-complete`: then it fails, naming the cases. CI passes that flag for the
-release-target images it publishes.
+`coverageComplete` in `result.json` is true only when every listed case passed.
+A successful `--case` run reports `PASS` with `coverageComplete: false`.
+In an all-cases run, missing previous images leave the corresponding upgrades
+`unverified`. Custom targets also leave `npm-plugins` unverified. These gaps fail
+the run with `--require-complete`, which CI sets for release candidates.
+The separate packaged-plugin check is controlled by `--skip-package`.
+
 A passing run covers only its listed cases and build configuration. Tests use no game
 world or client download. `cluster-upgrade` starts the candidates on a controller database
 (hosts, instances), tokens and host configuration written by the previous images; it starts
@@ -134,7 +145,7 @@ for inspection.
 
 ## CI and local custom builds
 
-PR CI tests minimal and selected release images with independent BuildKit cache scopes.
+CI tests minimal and selected release images with independent BuildKit cache scopes.
 The `build` job builds the actual release/custom target and runs acceptance on those
 loaded full images, with `--require-complete` on the release target. The `publish` job
 loads the same images from the run's artifact, checks their ids and pushes them without

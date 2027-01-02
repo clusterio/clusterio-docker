@@ -62,12 +62,16 @@ jobs:
           fi
           echo "Changelog gate OK."
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       # Stubbed, no Docker. The integration suite cannot cover this ordering — the
       # fault it prevents only appears when an external start races the seeding.
       - name: Seed ordering — no config push after assign
         run: bash tests/seed-instances-order.test.sh
 
-      - name: Bundled plugin selection
+      - name: Node unit and contract tests
         run: node --test tests/*.test.cjs
 
       - name: External plugin install modes and duplicate @clusterio guard
@@ -523,27 +527,14 @@ jobs:
       - name: Create external volumes
         run: docker volume create factorio-client
 
-      - name: Start services
-        # Dev overlay included so `up` uses the locally-built images, never pulls.
-        run: docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.plugin-ci.yml up -d
-
-      - name: Wait for controller health
-        run: |
-          # Healthy means that the controller answers (the compose file's own check). Seeding
-          # goes on after that and has a step of its own below.
-          timeout 240 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-controller | grep -q healthy; do sleep 5; done'
-
-      - name: Wait for hosts to be running
-        run: |
-          # Healthy now means CONNECTED to the controller (#20); window covers an
-          # optional runtime game client download (~450 MB) + the wait for the connection
-          timeout 360 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-host-1 | grep -q healthy; do sleep 5; done'
-          timeout 360 bash -c 'until docker inspect --format="{{.State.Health.Status}}" clusterio-host-2 | grep -q healthy; do sleep 5; done'
+      - name: Start services and wait for controller and host health
+        # Allow for the optional client download. Controller health precedes seeding.
+        run: docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.plugin-ci.yml up -d --wait --wait-timeout 600
 
       - name: Wait for seed completion
         run: |
-          echo "Waiting for instance seeding to complete..."
-          timeout 120 bash -c 'until docker logs clusterio-controller 2>&1 | grep -q "Instance seeding complete"; do sleep 5; done'
+          bash .github/scripts/wait-for-log.sh 120 clusterio-controller 'Seeding complete.'
+          docker exec clusterio-controller test -f /clusterio/data/.seed-complete
 
       - name: Verify database seeding
         run: |
@@ -569,14 +560,12 @@ jobs:
             || { echo "FAIL: Mod not pre-cached on host-1"; exit 1; }
 
           echo "=== Verify mod added to default mod pack ==="
-          docker exec clusterio-controller npx clusterioctl \
-            --config /clusterio/tokens/config-control.json \
-            mod-pack show "Space Age 2.1" 2>/dev/null | grep -q "squeak-through-2" \
+          MOD_PACK=$(docker exec clusterio-controller npx clusterioctl \
+            --config /clusterio/tokens/config-control.json mod-pack show "Space Age 2.1")
+          grep -q "squeak-through-2" <<<"$MOD_PACK" \
             && echo "PASS: Mod 'squeak-through-2' in default mod pack" \
             || { echo "FAIL: Mod not found in default mod pack"; exit 1; }
 
-          MOD_PACK=$(docker exec clusterio-controller npx clusterioctl \
-            --config /clusterio/tokens/config-control.json mod-pack show "Space Age 2.1")
           printf '%s\n' "$MOD_PACK" | grep -Eq 'seed-version-probe 1\.10\.0$' \
             || { echo "FAIL: Mod pack did not select numeric-newest seed 1.10.0"; exit 1; }
           if printf '%s\n' "$MOD_PACK" | grep -q 'seed-version-probe 1.9.0'; then
@@ -724,7 +713,7 @@ jobs:
         run: |
           echo "=== docker logs must contain [cluster-log] lines (#19 payoff) ==="
           for c in clusterio-controller clusterio-host-1; do
-            timeout 60 bash -c "until docker logs $c 2>&1 | grep -q '\[cluster-log\]'; do sleep 5; done" \
+            bash .github/scripts/wait-for-log.sh 60 "$c" '[cluster-log]' \
               && echo "PASS: $c streams cluster logs to stdout" \
               || { echo "FAIL: no [cluster-log] lines in $c"; docker logs "$c" 2>&1 | tail -20; exit 1; }
           done
@@ -804,7 +793,7 @@ jobs:
                  exit 1; }
 
           echo "=== the plugin's controller code actually loaded ==="
-          timeout 60 bash -c 'until docker logs clusterio-controller 2>&1 | grep -q "ci_fixture controller plugin loaded"; do sleep 5; done' \
+          bash .github/scripts/wait-for-log.sh 60 clusterio-controller 'ci_fixture controller plugin loaded' \
             && echo "PASS: fixture controller entrypoint ran" \
             || { echo "FAIL: plugin registered but its code never loaded"
                  docker logs clusterio-controller 2>&1 | grep -i "ci_fixture\|plugin" | tail -20
@@ -819,17 +808,16 @@ jobs:
 
       - name: Verify idempotent restart
         run: |
-          RESTARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           echo "=== Restart and verify no duplicate seeding ==="
           docker compose restart
-          sleep 30
-          INSTANCE_COUNT=$(docker exec clusterio-controller npx clusterioctl \
-            --config /clusterio/tokens/config-control.json \
-            instance list 2>/dev/null | grep -cE "TestInstance|StoppedInstance" || true)
-          echo "Instance count after restart: $INSTANCE_COUNT"
-          [ "$INSTANCE_COUNT" -le 2 ] \
-            && echo "PASS: No duplicate instances after restart" \
-            || { echo "FAIL: Duplicate instances detected"; exit 1; }
+          docker compose start --wait --wait-timeout 360
+          INSTANCES=$(docker exec clusterio-controller timeout -k 5 25 npx clusterioctl --log-level error \
+            --config /clusterio/tokens/config-control.json instance list --output json)
+          node -e '
+            const names = JSON.parse(require("node:fs").readFileSync(0, "utf8")).map(row => row.name);
+            require("node:assert/strict").deepEqual(names.sort(), ["StoppedInstance", "TestInst2", "TestInstance"]);
+          ' <<<"$INSTANCES"
+          echo "PASS: Each seeded instance exists exactly once"
 
           echo "=== Token hygiene: 0600 on the shared tokens volume ==="
           # config-control.json is a CLUSTER-ADMIN credential shared with every host.
@@ -848,7 +836,8 @@ jobs:
 
           echo "=== Both hosts report their connection after the restart ==="
           for h in clusterio-host-1 clusterio-host-2; do
-            timeout 330 bash -c "until docker logs --since $RESTARTED_AT $h 2>&1 | grep -q 'connection check: finished'; do sleep 5; done" \
+            RESTARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$h")
+            bash .github/scripts/wait-for-log.sh 330 "$h" 'connection check: finished' '' "$RESTARTED_AT" \
               && docker logs --since "$RESTARTED_AT" "$h" 2>&1 | grep -q 'connection check: connected' \
               && echo "PASS: $h is connected again" \
               || { echo "FAIL: $h did not report its connection"; docker logs --since "$RESTARTED_AT" "$h" 2>&1 | tail -30; exit 1; }
@@ -862,13 +851,18 @@ jobs:
           echo "=== Each auto-start game starts once after a restart, with its plugins ==="
           # An instance plugin that is skipped leaves no error, so the plugin's own line is
           # what proves it. Both games load global_chat (seed-data/hosts/*/*/instance.json).
-          started() { docker logs --since "$RESTARTED_AT" "$1" 2>&1 | grep "\"instance_name\":\"$2\"" | grep -c "$3" || true; }
           for pair in clusterio-host-1:TestInstance clusterio-host-2:TestInst2; do
             h=${pair%:*}; game=${pair#*:}
-            for i in $(seq 1 36); do [ "$(started "$h" "$game" 'Hosting game at')" -ge 1 ] && break; sleep 5; done
-            # A game that is stopped and started again does so within seconds of the first start.
-            sleep 10
-            STARTS=$(started "$h" "$game" 'Hosting game at'); PLUGINS=$(started "$h" "$game" 'Loaded plugin global_chat')
+            RESTARTED_AT=$(docker inspect --format '{{.State.StartedAt}}' "$h")
+            bash .github/scripts/wait-for-log.sh 180 "$h" 'Hosting game at' "$game" "$RESTARTED_AT"
+            # Observe the original ten-second duplicate-start window after readiness.
+            # A stream that ends early cannot prove the game stayed up.
+            rc=0
+            EVENTS=$(timeout 10 docker logs --follow --since "$RESTARTED_AT" "$h" 2>&1) || rc=$?
+            [ "$rc" = 124 ] || { echo "FAIL: $h log stream ended early ($rc)"; exit 1; }
+            GAME_LOG=$(grep -F "\"instance_name\":\"$game\"" <<<"$EVENTS")
+            STARTS=$(grep -Fc 'Hosting game at' <<<"$GAME_LOG" || true)
+            PLUGINS=$(grep -Fc 'Loaded plugin global_chat' <<<"$GAME_LOG" || true)
             [ "$STARTS" -eq 1 ] && [ "$PLUGINS" -eq 1 ] \
               && echo "PASS: $game started once and loaded its plugins" \
               || { echo "FAIL: $game started $STARTS time(s) and loaded global_chat $PLUGINS time(s)"
